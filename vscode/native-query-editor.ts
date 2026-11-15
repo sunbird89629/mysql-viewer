@@ -160,6 +160,12 @@ export function registerQueryEditor(context: vscode.ExtensionContext, options: {
         disposeResults(db: string) { results.dispose(db) },
         async open(db: string, tableName?: string, prefill?: string) {
             if (/[\r\n]/.test(db)) { throw new Error("Session names containing line breaks cannot be used in query documents.") }
+            // Reuse the document of this session instead of piling up one per click.
+            const existing = vscode.workspace.textDocuments.find((doc) => doc.languageId === "sql" && database(doc) === db)
+            if (existing !== undefined && prefill === undefined) {
+                await vscode.window.showTextDocument(existing, { viewColumn: vscode.ViewColumn.Beside, preview: false })
+                return
+            }
             const statement = tableName ? `SELECT * FROM \`${tableName.replaceAll("`", "``")}\`;` : "SELECT 1;"
             // A draft from the viewer replaces the default statement, so the user continues in the full editor.
             const body = prefill !== undefined && prefill.trim() !== "" ? prefill : statement

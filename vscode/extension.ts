@@ -59,7 +59,11 @@ export const activate = (context: vscode.ExtensionContext) => {
         if (!picked) { return }
         const key = sessionKey(picked.config)
         const existing = sessions.get(key)
-        if (existing) { existing.panel.reveal(); return }
+        if (existing) {
+            existing.panel.reveal()
+            await queryEditor.open(key).catch((err: Error) => { console.error("Opening the SQL document failed", err) })
+            return
+        }
 
         let client: MySqlClient
         try {
@@ -144,6 +148,9 @@ export const activate = (context: vscode.ExtensionContext) => {
                 }
             }
         })
+
+        // Start in the SQL editor: the viewer panel stays in the previous column for table browsing.
+        await queryEditor.open(key).catch((err: Error) => { console.error("Opening the SQL document failed", err) })
     }
 
     context.subscriptions.push(
