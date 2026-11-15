@@ -72,19 +72,23 @@
 
 ### Requirement: 重跑与长值
 
-页签 SHALL 提供重跑操作，重跑 SHALL 用新结果替换当前页签内容并 SHALL NOT 新建页签。结果中的长值 SHALL 截断显示。双击任意单元格 SHALL 在编辑器区打开该值的只读快照；被截断的单元格 SHALL 额外支持单击打开。NULL 单元格 SHALL NOT 提供该操作。
+页签 SHALL 提供重跑操作，重跑 SHALL 用新结果替换当前页签内容并 SHALL NOT 新建页签。结果中的长值 SHALL 截断显示。单击单元格 SHALL 只选中它并以边框颜色标出当前选中，SHALL NOT 打开任何内容、SHALL NOT 重新取数；双击任意单元格 SHALL 在编辑器区打开该值的只读快照。NULL 单元格 SHALL NOT 提供打开操作。Esc SHALL 清除选中。
 
 #### Scenario: 重跑
 - **WHEN** 用户点击某个页签的重跑
 - **THEN** 该页签显示最新一次执行的结果，页签数量不变
 
-#### Scenario: 查看长值
-- **WHEN** 用户单击一个被截断的单元格
+#### Scenario: 单击选中
+- **WHEN** 用户单击一个单元格
+- **THEN** 该单元格出现边框颜色标识，同一时刻只有一个单元格被选中，不打开任何页签
+
+#### Scenario: 双击打开
+- **WHEN** 用户双击一个单元格
 - **THEN** 编辑器区打开该值的只读快照，不写回数据库
 
-#### Scenario: 查看短值
-- **WHEN** 用户双击任意一个普通单元格
-- **THEN** 同样打开该值的只读快照
+#### Scenario: 清除选中
+- **WHEN** 用户按 Esc
+- **THEN** 单元格不再显示选中边框
 
 #### Scenario: NULL 单元格
 - **WHEN** 用户双击一个 NULL 单元格

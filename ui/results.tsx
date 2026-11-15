@@ -23,6 +23,8 @@ const App = () => {
     const [hidden, setHidden] = useState<Record<string, string[]>>({})
     const [pickerOpen, setPickerOpen] = useState(false)
     const [pickerQuery, setPickerQuery] = useState("")
+    /** The cell the user clicked; selection only highlights, it never runs anything. */
+    const [selected, setSelected] = useState<{ row: number, column: number } | null>(null)
 
     useEffect(() => {
         const listener = (event: MessageEvent) => {
@@ -38,8 +40,8 @@ const App = () => {
         return () => window.removeEventListener("message", listener)
     }, [])
 
-    // The column picker belongs to one tab at a time.
-    useEffect(() => { setPickerOpen(false) }, [activeId])
+    // The column picker and the selection belong to one tab at a time.
+    useEffect(() => { setPickerOpen(false); setSelected(null) }, [activeId])
     useEffect(() => {
         if (!pickerOpen) { return }
         const onPointerDown = (event: PointerEvent) => {
@@ -165,22 +167,24 @@ const App = () => {
                         <div class="spinner"></div>
                         <div><strong>Running…</strong><div class="running-hint">Waiting for the server. Large tables and remote connections can take a while.</div></div>
                     </div>
-                    : <div class="body">
+                    : <div class="body" tabIndex={0} onKeyDown={(event) => { if (event.key === "Escape") { setSelected(null) } }}>
                     <table>
                         <thead><tr>{visibleColumns.map(({ name }) => <th>{name}</th>)}</tr></thead>
-                        <tbody>{active.rows.map((row) => <tr>{visibleColumns.map(({ index }) => {
+                        <tbody>{active.rows.map((row, rowIndex) => <tr>{visibleColumns.map(({ index }) => {
                             const value = row[index] ?? ""
                             const numeric = /^-?\d+(\.\d+)?$/.test(value)
                             const truncated = value.length >= 512
                             // Every cell can be opened; the truncated ones are also openable with one click.
                             const openable = value !== "NULL" && value !== ""
                             const open = () => post({ command: "openValue", id: active.id, column: index, value })
+                            const isSelected = selected?.row === rowIndex && selected.column === index
                             return <td
-                                class={(openable ? "cell " : "") + (truncated ? "truncated" : numeric ? "number" : "value")}
-                                onClick={truncated ? open : undefined}
+                                class={(openable ? "cell " : "") + (truncated ? "truncated" : numeric ? "number" : "value") + (isSelected ? " selected" : "")}
+                                data-selected={isSelected ? "true" : undefined}
+                                onClick={() => setSelected({ row: rowIndex, column: index })}
                                 onDblClick={openable ? open : undefined}
                                 title={openable ? "Double-click to open the full value in an editor tab" : undefined}>
-                                {truncated ? <>{value.slice(0, 512)}<span class="more">… click for the full value</span></> : display(value)}
+                                {truncated ? <>{value.slice(0, 512)}<span class="more">… double-click for the full value</span></> : display(value)}
                             </td>
                         })}</tr>)}</tbody>
                     </table>
@@ -188,7 +192,7 @@ const App = () => {
                 <div class="foot">
                     {active.running
                         ? "The statement is still running; the tab fills when it returns."
-                        : <>{active.total > active.rows.length ? `Showing the first ${active.rows.length} of ${active.total} rows. ` : ""}Double-click any cell to open its value in an editor tab; truncated cells open with one click.</>}
+                        : <>{active.total > active.rows.length ? `Showing the first ${active.rows.length} of ${active.total} rows. ` : ""}Click a cell to select it; double-click to open its value in an editor tab (Esc clears the selection).</>}
                 </div>
             </div>}
     </>

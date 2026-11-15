@@ -70,6 +70,38 @@ test('the filter searches column names', async ({ page }) => {
     await expect(page.getByTestId("result-column-item sequence")).toHaveCount(0)
 })
 
+test('a click selects a cell and only a double click opens it', async ({ page }) => {
+    // Capture what the webview sends to the extension host.
+    await page.addInitScript(() => {
+        ;(window as any).__posted = []
+        ;(window as any).acquireVsCodeApi = () => ({ postMessage: (message: unknown) => { (window as any).__posted.push(message) } })
+    })
+    await page.goto("http://localhost:5173/results.html")
+    await sendResult(page)
+
+    const cell = page.locator("tbody tr").first().locator("td").first()
+    await cell.click()
+    await expect(cell).toHaveAttribute("data-selected", "true")
+    await expect(page.locator("td[data-selected='true']")).toHaveCount(1)
+    // Selecting never asks the host for a snapshot (the mount handshake is not a command).
+    const commands = () => page.evaluate(() => (window as any).__posted.map((message: { command?: string }) => message.command).filter(Boolean))
+    expect(await commands()).toHaveLength(0)
+
+    // A second cell takes over the selection.
+    const other = page.locator("tbody tr").first().locator("td").nth(1)
+    await other.click()
+    await expect(other).toHaveAttribute("data-selected", "true")
+    await expect(page.locator("td[data-selected='true']")).toHaveCount(1)
+
+    // Double click opens the value.
+    await cell.dblclick()
+    await expect.poll(commands).toEqual(["openValue"])
+
+    // Escape clears the selection.
+    await page.locator(".body").first().press("Escape")
+    await expect(page.locator("td[data-selected='true']")).toHaveCount(0)
+})
+
 test('the running tab hides the table until rows arrive', async ({ page }) => {
     await page.goto("http://localhost:5173/results.html")
     await expect(page.getByText("No results")).toBeVisible()
