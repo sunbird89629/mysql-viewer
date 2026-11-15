@@ -44,54 +44,38 @@ export const activate = (context: vscode.ExtensionContext) => {
 
     const queryEditor = registerQueryEditor(context, { openSnapshot })
     registerSqlCompletion(context, (session) => queryEditor.getClient(session))
-    const sessions = new Map<string, { client: MySqlClient, panel: vscode.WebviewPanel }>()
+    type Session = {
+        key: string
+        config: MySqlConnectionConfig
+        client: MySqlClient
+        panel?: vscode.WebviewPanel
+        listener?: vscode.Disposable
+    }
+    const sessions = new Map<string, Session>()
     const snapshots = new Map<string, string>()
 
-    const connect = async () => {
-        const configs = readConnections()
-        if (configs.length === 0) {
-            const open = "Open settings"
-            const picked = await vscode.window.showErrorMessage("No MySQL connection is configured. Add one to 'sqlite3-editor.mysqlConnections'.", open)
-            if (picked === open) { await vscode.commands.executeCommand("workbench.action.openSettings", "sqlite3-editor.mysqlConnections") }
-            return
-        }
-        const picked = await vscode.window.showQuickPick(configs.map((config) => ({ label: connectionLabel(config), description: `${config.user ?? ""}@${config.host}:${config.port ?? 3306}`, config })), { placeHolder: "Connect to MySQL" })
-        if (!picked) { return }
-        const key = sessionKey(picked.config)
-        const existing = sessions.get(key)
-        if (existing) {
-            existing.panel.reveal()
-            await queryEditor.open(key).catch((err: Error) => { console.error("Opening the SQL document failed", err) })
-            return
-        }
-
-        let client: MySqlClient
-        try {
-            client = await MySqlClient.connect(picked.config)
-        } catch (err) {
-            void vscode.window.showErrorMessage(`Could not connect to ${connectionLabel(picked.config)}: ${err instanceof Error ? err.message : String(err)}`)
-            return
-        }
-        const panel = vscode.window.createWebviewPanel("sqlite3-editor.mysql", `${connectionLabel(picked.config)} · ${picked.config.database}`, vscode.ViewColumn.Active, {
+    /**
+     * Opens (or reveals) the table browser of a session. Closing the panel only closes the view:
+     * the connection, the SQL documents and the results panel stay alive until Disconnect.
+     */
+    const attachViewer = async (session: Session, focus = false) => {
+        if (session.panel !== undefined) { session.panel.reveal(undefined, !focus); return }
+        const panel = vscode.window.createWebviewPanel("sqlite3-editor.mysql", `${connectionLabel(session.config)} · ${session.config.database}`, vscode.ViewColumn.Active, {
             enableScripts: true,
             localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, "webview")],
             enableFindWidget: false,
             retainContextWhenHidden: true,
         })
-        sessions.set(key, { client, panel })
-        queryEditor.addConnection(key, client)
-        let messageListener: vscode.Disposable | undefined
+        session.panel = panel
         panel.onDidDispose(() => {
-            messageListener?.dispose()
-            queryEditor.removeConnection(key, client)
-            queryEditor.disposeResults(key)
-            sessions.delete(key)
-            void client.close()
+            session.listener?.dispose()
+            session.listener = undefined
+            session.panel = undefined
         })
         panel.webview.html = (await vscode.workspace.fs.readFile(vscode.Uri.joinPath(context.extensionUri, "webview", "index.html"))).toString()
             .replace(/((?:src|href)=")\/([^"]+)(")/g, (_, m1, m2, m3) => m1 + panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "webview", m2)).toString() + m3)
         const panelId = Math.random().toString(36)
-        messageListener = panel.webview.onDidReceiveMessage(({ requestId, path: url, body, coalesceKey }: { requestId: number, path: string, body: Uint8Array, coalesceKey?: string }) => {
+        session.listener = panel.webview.onDidReceiveMessage(({ requestId, path: url, body, coalesceKey }: { requestId: number, path: string, body: Uint8Array, coalesceKey?: string }) => {
             const res = {
                 send: (buf: Buffer | Uint8Array) => { void panel.webview.postMessage({ type: "sqlite3-editor-server", requestId, body: new Uint8Array(buf) }) },
                 status: (_code: 400) => ({ send: (text: string) => { void panel.webview.postMessage({ type: "sqlite3-editor-server", requestId, err: text }) } }),
@@ -114,11 +98,11 @@ export const activate = (context: vscode.ExtensionContext) => {
                     break
                 } case "/session": {
                     // The webview has no other way to learn which database it is attached to.
-                    res.send(packr.pack({ database: picked.config.database }))
+                    res.send(packr.pack({ database: session.config.database }))
                     break
                 } case "/openNativeQuery": {
                     const { tableName, prefill } = unpackr.unpack(body) as { tableName?: string, prefill?: string }
-                    queryEditor.open(key, tableName, prefill).then(() => res.send(packr.pack(null)), (err) => res.status(400).send((err as Error).message))
+                    queryEditor.open(session.key, tableName, prefill).then(() => res.send(packr.pack(null)), (err) => res.status(400).send((err as Error).message))
                     break
                 } case "/openQueryFile": {
                     vscode.window.showOpenDialog({ canSelectMany: false, filters: { SQL: ["sql"] } }).then(async (uris) => {
@@ -143,17 +127,78 @@ export const activate = (context: vscode.ExtensionContext) => {
                     try {
                         if (url === "/query" && coalesceKey && unpackr.unpack(body).mode === "r") { coalesce = panelId + ":" + coalesceKey }
                     } catch { /* Invalid requests are reported by the client. */ }
-                    client.request(body, (data) => res.send(data), (err) => { res.status(400).send(err.message) }, coalesce)
+                    session.client.request(body, (data) => res.send(data), (err) => { res.status(400).send(err.message) }, coalesce)
                     break
                 }
             }
         })
+        panel.reveal(undefined, !focus)
+    }
 
-        // Start in the SQL editor: the viewer panel stays in the previous column for table browsing.
+    /** Ends a session: close the connection, its results and its table browser. */
+    const endSession = async (key: string) => {
+        const session = sessions.get(key)
+        if (session === undefined) { return }
+        sessions.delete(key)
+        session.listener?.dispose()
+        queryEditor.removeConnection(key, session.client)
+        queryEditor.disposeResults(key)
+        session.panel?.dispose()
+        await session.client.close()
+    }
+
+    const connect = async () => {
+        const configs = readConnections()
+        if (configs.length === 0) {
+            const open = "Open settings"
+            const picked = await vscode.window.showErrorMessage("No MySQL connection is configured. Add one to 'sqlite3-editor.mysqlConnections'.", open)
+            if (picked === open) { await vscode.commands.executeCommand("workbench.action.openSettings", "sqlite3-editor.mysqlConnections") }
+            return
+        }
+        const picked = await vscode.window.showQuickPick(configs.map((config) => ({ label: connectionLabel(config), description: `${config.user ?? ""}@${config.host}:${config.port ?? 3306}`, config })), { placeHolder: "Connect to MySQL" })
+        if (!picked) { return }
+        const key = sessionKey(picked.config)
+
+        let session = sessions.get(key)
+        if (session === undefined) {
+            let client: MySqlClient
+            try {
+                client = await MySqlClient.connect(picked.config)
+            } catch (err) {
+                void vscode.window.showErrorMessage(`Could not connect to ${connectionLabel(picked.config)}: ${err instanceof Error ? err.message : String(err)}`)
+                return
+            }
+            session = { key, config: picked.config, client }
+            sessions.set(key, session)
+            queryEditor.addConnection(key, client)
+        }
+        // Open the browser behind, then land in the SQL document of this session.
+        await attachViewer(session)
         await queryEditor.open(key).catch((err: Error) => { console.error("Opening the SQL document failed", err) })
     }
 
+    /** Reopens the table browser of an open session; the connection outlives its panel. */
+    const showBrowser = async () => {
+        const keys = [...sessions.keys()]
+        if (keys.length === 0) { void vscode.window.showInformationMessage("No MySQL session is open. Run 'Connect to MySQL' first."); return }
+        const picked = await vscode.window.showQuickPick(keys, { placeHolder: "Show the table browser of which session?" })
+        if (picked === undefined) { return }
+        const session = sessions.get(picked)
+        if (session !== undefined) { await attachViewer(session, true) }
+    }
+
+    const disconnect = async () => {
+        const keys = [...sessions.keys()]
+        if (keys.length === 0) { void vscode.window.showInformationMessage("No MySQL session is open."); return }
+        const picked = await vscode.window.showQuickPick(keys, { placeHolder: "Disconnect which session?" })
+        if (picked === undefined) { return }
+        await endSession(picked)
+    }
+
     context.subscriptions.push(
+        vscode.commands.registerCommand("sqlite3-editor.showBrowser", showBrowser),
+        vscode.commands.registerCommand("sqlite3-editor.disconnectMySql", disconnect),
+        { dispose: () => { for (const key of [...sessions.keys()]) { void endSession(key) } } },
         vscode.workspace.registerTextDocumentContentProvider("sqlite-editor-snapshot", {
             provideTextDocumentContent: (uri) => snapshots.get(uri.toString()) ?? "",
         }),

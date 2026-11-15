@@ -1,7 +1,7 @@
 {
   "name": "vscode-sqlite3-editor",
   "displayName": "MySQL Viewer",
-  "version": "4.0.22",
+  "version": "4.0.23",
   "description": "Browse MySQL databases read-only, like a spreadsheet.",
   "main": "extension.js",
   "publisher": "yy0931",
@@ -26,6 +26,8 @@
   ],
   "activationEvents": [
     "onCommand:sqlite3-editor.connectMySql",
+    "onCommand:sqlite3-editor.disconnectMySql",
+    "onCommand:sqlite3-editor.showBrowser",
     "onLanguage:sql"
   ],
   "contributes": {
@@ -38,6 +40,16 @@
       {
         "command": "sqlite3-editor.runQuery",
         "title": "Run Query",
+        "category": "MySQL Viewer"
+      },
+      {
+        "command": "sqlite3-editor.showBrowser",
+        "title": "Show Table Browser",
+        "category": "MySQL Viewer"
+      },
+      {
+        "command": "sqlite3-editor.disconnectMySql",
+        "title": "Disconnect",
         "category": "MySQL Viewer"
       }
     ],

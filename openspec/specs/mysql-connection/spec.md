@@ -161,17 +161,21 @@ SQL 文档 SHALL 支持用紧邻语句上方的 `-- params:` 行声明命名参�
 - **WHEN** 语句声明了两个参数
 - **THEN** 该语句上方的 `Run` 操作显示 `(2 params)`
 
-### Requirement: 关闭会话
+### Requirement: 会话与面板分离
 
-关闭面板时，扩展 SHALL 结束该会话的数据库连接，并 SHALL NOT 在后台保留连接。再次打开同一连接 SHALL 建立新的连接。
+会话（数据库连接）SHALL NOT 依赖浏览面板的存在：关闭浏览面板 SHALL 只关闭该视图，连接、该会话的 SQL 文档与结果面板 SHALL 继续可用。扩展 SHALL 提供 `Show Table Browser` 命令重新打开已关闭的浏览面板，并 SHALL 提供 `Disconnect` 命令显式结束会话；只有 `Disconnect` 或窗口关闭 SHALL 关闭连接。
 
-#### Scenario: 关闭后释放连接
-- **WHEN** 用户关闭 MySQL 会话面板
-- **THEN** 该会话的连接被关闭，服务器侧的连接数相应减少
+#### Scenario: 关掉浏览面板后继续用 SQL
+- **WHEN** 用户关闭浏览面板，然后在同一会话的 SQL 文档里点 Run
+- **THEN** 语句照常执行，结果出现在结果面板
 
-#### Scenario: 重新打开
-- **WHEN** 用户在关闭后再次打开同一连接
-- **THEN** 建立新连接并正常显示数据
+#### Scenario: 重新打开浏览面板
+- **WHEN** 用户执行 `Show Table Browser` 并选择该会话
+- **THEN** 浏览面板重新出现，仍然连着原来的连接，不需要重新认证
+
+#### Scenario: 显式断开
+- **WHEN** 用户执行 `Disconnect` 并选择该会话
+- **THEN** 连接关闭，浏览面板与结果面板一并关闭，SQL 文档中的 Run 操作消失
 
 ### Requirement: 能力降级提示
 
