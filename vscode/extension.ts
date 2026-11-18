@@ -5,6 +5,8 @@ import { randomUUID } from "crypto"
 import { applyEdits, format, parse, ParseError } from "jsonc-parser/lib/esm/main"
 import { MySqlClient } from "./mysql-client"
 import type { MySqlConnectionConfig } from "./mysql-client"
+import { openTunnel } from "./ssh-tunnel"
+import type { Tunnel } from "./ssh-tunnel"
 import { registerQueryEditor } from "./native-query-editor"
 import { registerSqlCompletion } from "./sql-completion"
 export { registerQueryEditor } from "./native-query-editor"
@@ -20,8 +22,11 @@ export const readConnections = (): MySqlConnectionConfig[] => {
     if (!Array.isArray(raw)) { return [] }
     return raw.filter((entry): entry is MySqlConnectionConfig => {
         if (typeof entry !== "object" || entry === null) { return false }
-        const { id, host, database } = entry as Record<string, unknown>
-        return typeof id === "string" && id !== "" && typeof host === "string" && host !== "" && typeof database === "string" && database !== ""
+        const { id, host, database, ssh } = entry as Record<string, unknown>
+        if (typeof id !== "string" || id === "" || typeof host !== "string" || host === "" || typeof database !== "string" || database === "") { return false }
+        // A tunnel that cannot be read would silently connect to the wrong place: drop the entry.
+        return ssh === undefined || (typeof ssh === "object" && ssh !== null
+            && typeof (ssh as Record<string, unknown>).host === "string" && (ssh as Record<string, unknown>).host !== "")
     })
 }
 
@@ -48,6 +53,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         key: string
         config: MySqlConnectionConfig
         client: MySqlClient
+        tunnel?: Tunnel
         panel?: vscode.WebviewPanel
         listener?: vscode.Disposable
     }
@@ -145,6 +151,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         queryEditor.disposeResults(key)
         session.panel?.dispose()
         await session.client.close()
+        await session.tunnel?.close()
     }
 
     const connect = async () => {
@@ -155,20 +162,35 @@ export const activate = (context: vscode.ExtensionContext) => {
             if (picked === open) { await vscode.commands.executeCommand("workbench.action.openSettings", "sqlite3-editor.mysqlConnections") }
             return
         }
-        const picked = await vscode.window.showQuickPick(configs.map((config) => ({ label: connectionLabel(config), description: `${config.user ?? ""}@${config.host}:${config.port ?? 3306}`, config })), { placeHolder: "Connect to MySQL" })
+        const picked = await vscode.window.showQuickPick(configs.map((config) => ({
+            label: connectionLabel(config),
+            description: `${config.user ?? ""}@${config.host}:${config.port ?? 3306}${config.ssh === undefined ? "" : ` via ssh ${config.ssh.host}`}`,
+            config,
+        })), { placeHolder: "Connect to MySQL" })
         if (!picked) { return }
         const key = sessionKey(picked.config)
 
         let session = sessions.get(key)
         if (session === undefined) {
+            // A configured tunnel replaces the server address with a local forwarded port.
+            let tunnel: Tunnel | undefined
+            if (picked.config.ssh !== undefined) {
+                try {
+                    tunnel = await openTunnel(picked.config.ssh, { host: picked.config.host, port: picked.config.port ?? 3306 })
+                } catch (err) {
+                    void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err))
+                    return
+                }
+            }
             let client: MySqlClient
             try {
-                client = await MySqlClient.connect(picked.config)
+                client = await MySqlClient.connect(picked.config, tunnel === undefined ? undefined : { host: "127.0.0.1", port: tunnel.localPort })
             } catch (err) {
+                await tunnel?.close()
                 void vscode.window.showErrorMessage(`Could not connect to ${connectionLabel(picked.config)}: ${err instanceof Error ? err.message : String(err)}`)
                 return
             }
-            session = { key, config: picked.config, client }
+            session = { key, config: picked.config, client, tunnel }
             sessions.set(key, session)
             queryEditor.addConnection(key, client)
         }

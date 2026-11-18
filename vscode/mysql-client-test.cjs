@@ -1,7 +1,7 @@
 // Run with `npm test` in vscode/: bundles mysql-client.ts and drives it with a stub connection.
 const assert = require('assert')
 const { Packr, Unpackr } = require('msgpackr')
-const { MySqlClient } = require('./.tmp/mysql-client.cjs')
+const { MySqlClient, connectionOptions } = require('./.tmp/mysql-client.cjs')
 
 const packr = new Packr({ useRecords: false, preserveNumericTypes: true })
 const unpackr = new Unpackr({ largeBigIntToFloat: false, int64AsNumber: false, mapsAsObjects: true, useRecords: true, preserveNumericTypes: true })
@@ -92,6 +92,22 @@ const request = (client, body, key) => new Promise((resolve, reject) => {
         const client = MySqlClient.forConnection(connection)
         await client.close()
         await assert.rejects(() => request(client, { query: "SELECT 1", params: [], mode: "r" }), /closed/i)
+    }
+
+    // A tunnel replaces the configured server address with the local forwarded port.
+    {
+        const config = { id: "eval", host: "10.0.0.12", port: 3306, database: "app", ssh: { host: "bastion" } }
+        const direct = connectionOptions(config)
+        assert.strictEqual(direct.host, "10.0.0.12")
+        assert.strictEqual(direct.port, 3306)
+        const tunnelled = connectionOptions(config, { host: "127.0.0.1", port: 51234 })
+        assert.strictEqual(tunnelled.host, "127.0.0.1")
+        assert.strictEqual(tunnelled.port, 51234)
+        // The rest of the options are unaffected by the endpoint.
+        assert.strictEqual(tunnelled.database, "app")
+        assert.strictEqual(tunnelled.multipleStatements, false)
+        // A missing port still falls back to the MySQL default.
+        assert.strictEqual(connectionOptions({ id: "a", host: "h", database: "d" }).port, 3306)
     }
 
     console.log("mysql-client: all assertions passed")

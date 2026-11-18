@@ -40,7 +40,7 @@ it returned.
 - SQL completion, code lenses, syntax diagnostics and parameter binding. The extension has no SQL
   analysis engine.
 - Detecting changes made by other clients. Use the **Refresh** button in the toolbar instead.
-- Multiple databases per connection, connection pools, SSH tunnels and TLS client certificates.
+- Multiple databases per connection, connection pools and TLS client certificates.
 
 ## Configure a connection
 
@@ -66,6 +66,31 @@ Add entries to `sqlite3-editor.mysqlConnections`:
 
 > The password is stored in plain text in your settings, so Settings Sync can copy it and a
 > committed `settings.json` can expose it. Use a database user with read-only grants.
+
+### Reach the server through SSH
+
+When the server only accepts connections from an SSH host, add `ssh` to the entry. The extension
+runs `ssh -N -L 127.0.0.1:<local port>:<host>:<port> <ssh.host>` before it connects, and ends the
+process with the session. Keys, agents, ports and jump hosts come from `~/.ssh/config`, so a
+`Host` alias is enough:
+
+```json
+{
+  "id": "eval",
+  "name": "Evaluation",
+  "host": "10.0.0.12",
+  "port": 3306,
+  "user": "viewer",
+  "password": "secret",
+  "database": "app",
+  "ssh": { "host": "bastion" }
+}
+```
+
+With `ssh` set, `host` and `port` are the database address **as seen from the SSH server**, the
+same value you would write after `-L`. Set `ssh.port` only when `~/.ssh/config` does not already
+fix the SSH port. The extension does not read a passphrase prompt: unlock the key in your agent and
+accept the host key once with a normal `ssh` login before the first connection.
 
 Run **SQLite3 Editor: Connect to MySQL** from the command palette and pick a connection. A session
 opens in a new tab; closing the tab closes the connection.

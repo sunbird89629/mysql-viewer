@@ -1,6 +1,7 @@
 import mysql from "mysql2/promise"
 import { Packr, Unpackr } from "msgpackr"
 import { assertReadOnly } from "./mysql-guard"
+import type { SshTunnelConfig } from "./ssh-tunnel"
 
 const packr = new Packr({ useRecords: false, preserveNumericTypes: true })
 const unpackr = new Unpackr({ largeBigIntToFloat: false, int64AsNumber: false, mapsAsObjects: true, useRecords: true, preserveNumericTypes: true })
@@ -13,9 +14,14 @@ export type MySqlConnectionConfig = {
     user?: string
     password?: string
     database: string
+    /** Present when the server address is only reachable through an SSH tunnel. */
+    ssh?: SshTunnelConfig
 }
 
 export type QueryResult = { columns?: string[], records?: Record<string, unknown>[] }
+
+/** Where the driver connects. A tunnel replaces the configured host and port with a local one. */
+export type MySqlEndpoint = { host: string, port: number }
 
 const DISPLAY_NAME = (config: MySqlConnectionConfig) => config.name || `${config.host}/${config.database}`
 
@@ -47,9 +53,9 @@ const isConnectionLost = (err: unknown): boolean => {
     return typeof message === "string" && /connection (is )?(lost|closed)|closed state|server has gone away/i.test(message)
 }
 
-const optionsFor = (config: MySqlConnectionConfig) => ({
-    host: config.host,
-    port: config.port ?? 3306,
+export const connectionOptions = (config: MySqlConnectionConfig, endpoint?: MySqlEndpoint) => ({
+    host: endpoint?.host ?? config.host,
+    port: endpoint?.port ?? config.port ?? 3306,
     user: config.user || undefined,
     password: config.password || undefined,
     database: config.database,
@@ -67,13 +73,15 @@ export class MySqlClient {
     #conn: Queryable
     readonly label: string
     readonly #config: MySqlConnectionConfig | undefined
+    readonly #endpoint: MySqlEndpoint | undefined
     #closed = false
     #queue: { run: () => void, key?: string, reject?: (err: Error) => void }[] = []
 
-    private constructor(conn: Queryable, label: string, config?: MySqlConnectionConfig) {
+    private constructor(conn: Queryable, label: string, config?: MySqlConnectionConfig, endpoint?: MySqlEndpoint) {
         this.#conn = conn
         this.label = label
         this.#config = config
+        this.#endpoint = endpoint
     }
 
     /** Builds a client around an existing connection. Used by tests; `connect()` is the normal path. */
@@ -81,21 +89,21 @@ export class MySqlClient {
         return new MySqlClient(conn, label)
     }
 
-    static async connect(config: MySqlConnectionConfig): Promise<MySqlClient> {
-        const conn = await mysql.createConnection(optionsFor(config))
+    static async connect(config: MySqlConnectionConfig, endpoint?: MySqlEndpoint): Promise<MySqlClient> {
+        const conn = await mysql.createConnection(connectionOptions(config, endpoint))
         try {
             await conn.query("SET SESSION TRANSACTION READ ONLY")
         } catch (err) {
             await conn.end().catch(() => undefined)
             throw err
         }
-        return new MySqlClient(conn, DISPLAY_NAME(config), config)
+        return new MySqlClient(conn, DISPLAY_NAME(config), config, endpoint)
     }
 
     /** Reopens the connection after the server closed it, so the next request recovers. */
     async #reconnect(): Promise<void> {
         if (!this.#config) { throw new Error("The connection was lost; reopen the session.") }
-        const conn = await mysql.createConnection(optionsFor(this.#config))
+        const conn = await mysql.createConnection(connectionOptions(this.#config, this.#endpoint))
         await conn.query("SET SESSION TRANSACTION READ ONLY").catch(() => undefined)
         const previous = this.#conn
         this.#conn = conn as unknown as Queryable
