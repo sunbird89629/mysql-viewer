@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MySQL Viewer · 连接落地页原型</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #fbf8ef;
+      --panel: #fffdf7;
+      --wash: #f0ebde;
+      --ink: #252d28;
+      --muted: #59645b;
+      --line: #ddd7c7;
+      --accent: #205943;
+      --accent-wash: #e6efe7;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(25px, 3vw, 36px); line-height: 1.2; letter-spacing: -.03em; }
+    h2 { font-size: 17px; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button, select { cursor: pointer; }
+    button, input, select { min-height: 36px; }
+    button, input, select, textarea { border: 1px solid var(--line); border-radius: 7px; background: var(--panel); padding: 6px 11px; }
+    button:hover { background: var(--wash); }
+    button:disabled { cursor: default; opacity: .5; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .primary { background: var(--accent); color: white; border-color: var(--accent); font-weight: 650; }
+    .primary:hover { background: #164332; }
+    .quiet { background: transparent; }
+    .mono, code, textarea, .data td { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding: 11px max(18px, calc((100vw - 1250px) / 2)); background: var(--wash); border-bottom: 1px solid var(--line); }
+    .brand { font-weight: 750; letter-spacing: -.02em; }
+    .tag { display: inline-block; padding: 2px 7px; border: 1px solid var(--line); border-radius: 5px; font-size: 11px; color: var(--muted); vertical-align: 1px; }
+    .cluster, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .connection-state { color: var(--accent); font-size: 12px; }
+    main { max-width: 1250px; margin: auto; padding: 35px 24px 100px; }
+    .heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 24px; }
+    .heading p { margin-top: 6px; }
+    .surface { background: var(--panel); border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
+    .workspace { min-height: 360px; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+    .toolbar h2 { margin-right: auto; }
+    .toolbar select { max-width: 100%; }
+    .empty { display: grid; justify-items: center; align-content: center; gap: 9px; min-height: 325px; padding: 24px; text-align: center; }
+    .empty strong { display: block; font-size: 21px; }
+    .grid-scroll { overflow-x: auto; }
+    table { border-collapse: collapse; text-align: left; width: 100%; font-size: 13px; }
+    th, td { padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th { background: var(--wash); font-weight: 650; }
+    .data th:first-child, .data td:first-child { width: 50px; color: var(--muted); }
+    .data tbody tr:last-child td { border-bottom: none; }
+    .foot { padding: 11px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    .tabs button[aria-pressed="true"] { background: var(--accent-wash); color: var(--accent); border-color: #a9bfaf; }
+    .directory-tools { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 14px; background: var(--accent-wash); border-bottom: 1px solid var(--line); }
+    .directory-tools input { width: min(290px, 100%); }
+    .directory button { min-height: 30px; }
+    .directory td:last-child, .directory th:last-child { text-align: right; }
+    .contents-empty { padding: 20px; }
+    .history-layout { display: grid; grid-template-columns: minmax(250px, .8fr) minmax(0, 1.9fr); min-height: 415px; }
+    .history-list { padding: 14px; border-right: 1px solid var(--line); background: #f5f0e5; }
+    .history-list h2 { margin-bottom: 10px; }
+    .history-entry { display: block; text-align: left; width: 100%; padding: 11px; margin-bottom: 7px; }
+    .history-entry strong, .history-entry span { display: block; }
+    .history-entry[aria-pressed="true"] { border-color: #8bad9b; background: var(--accent-wash); }
+    .history-entry code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 4px 0; }
+    .history-editor { min-width: 0; }
+    .history-editor textarea, .sql-draft { display: block; width: 100%; min-height: 160px; resize: vertical; line-height: 1.7; }
+    .draft-body { padding: 16px; }
+    .draft-body p { margin-top: 10px; }
+    .preview-state { position: fixed; left: 0; bottom: 0; right: 0; display: grid; justify-items: center; padding: 12px; pointer-events: none; }
+    .switcher { pointer-events: auto; display: flex; align-items: center; gap: 7px; color: #fffdf7; background: #26362e; border-radius: 27px; padding: 6px; box-shadow: 0 5px 20px #26362e40; }
+    .switcher button { border: 0; border-radius: 22px; background: #405449; color: inherit; min-width: 36px; }
+    .switcher button:hover { background: #586e61; }
+    .switcher output { min-width: 175px; text-align: center; font-size: 13px; }
+    @media (max-width: 680px) {
+      main { padding: 22px 13px 92px; }
+      .heading { align-items: start; flex-direction: column; margin-bottom: 14px; }
+      .history-layout { grid-template-columns: 1fr; }
+      .history-list { border-right: 0; border-bottom: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="cluster"><span class="brand">MySQL Viewer</span><span class="tag">交互原型 · 模拟数据</span></div>
+    <div class="cluster">
+      <label for="connection" class="small">连接</label>
+      <select id="connection">
+        <option value="evaluation">eval_product / evaluation</option>
+        <option value="sandbox">dev / sandbox</option>
+      </select>
+      <button id="reconnect" class="quiet">模拟重连</button>
+      <span id="connection-state" class="connection-state" role="status"></span>
+    </div>
+  </header>
+  <main id="app"></main>
+  <div class="preview-state">
+    <nav class="switcher" aria-label="原型方案">
+      <button id="previous" aria-label="上一方案">←</button>
+      <output id="variant-label" aria-live="polite"></output>
+      <button id="next" aria-label="下一方案">→</button>
+    </nav>
+  </div>
+  <script>
+    const connections = {
+      evaluation: {
+        tables: [
+          { name: 'runs', type: '表', schema: [['id', 'varchar(40)', 'PRIMARY'], ['status', 'varchar(20)', ''], ['score', 'decimal(5,2)', ''], ['started_at', 'datetime', 'INDEX']], rows: [['run_demo_003', 'completed', '96.50', '2026-11-21 18:42'], ['run_demo_002', 'running', 'NULL', '2026-11-21 18:38'], ['run_demo_001', 'failed', 'NULL', '2026-11-21 18:30']] },
+          { name: 'sessions', type: '表', schema: [['id', 'varchar(40)', 'PRIMARY'], ['run_id', 'varchar(40)', 'INDEX'], ['source', 'varchar(24)', '']], rows: [['session_demo_02', 'run_demo_003', 'web'], ['session_demo_01', 'run_demo_002', 'cli']] },
+          { name: 'score_events', type: '表', schema: [['run_id', 'varchar(40)', 'INDEX'], ['stage', 'varchar(24)', ''], ['score', 'decimal(5,2)', '']], rows: [['run_demo_003', 'final', '96.50']] },
+          { name: 'v_recent_runs', type: '视图', schema: [['run_id', 'varchar(40)', ''], ['status', 'varchar(20)', '']], rows: [['run_demo_003', 'completed'], ['run_demo_002', 'running']] },
+        ],
+        history: [
+          { title: '查看某次运行', sql: "SELECT *\nFROM runs\nWHERE id = 'run_demo_003';", meta: '11 月 21 日 18:43 · 1 行 · 317 ms', result: { headers: ['id', 'status', 'score', 'started_at'], rows: [['run_demo_003', 'completed', '96.50', '2026-11-21 18:42']] } },
+          { title: '统计运行状态', sql: 'SELECT status, COUNT(*) AS total\nFROM runs\nGROUP BY status;', meta: '11 月 21 日 18:30 · 3 行 · 84 ms', result: { headers: ['status', 'total'], rows: [['completed', 1], ['running', 1], ['failed', 1]] } },
+          { title: '查看最近会话', sql: 'SELECT *\nFROM sessions\nORDER BY id DESC\nLIMIT 20;', meta: '11 月 20 日 16:05 · 2 行 · 61 ms', result: { headers: ['id', 'run_id', 'source'], rows: [['session_demo_02', 'run_demo_003', 'web'], ['session_demo_01', 'run_demo_002', 'cli']] } },
+        ],
+      },
+      sandbox: {
+        tables: [{ name: 'jobs', type: '表', schema: [['id', 'int', 'PRIMARY'], ['state', 'varchar(16)', '']], rows: [[101, 'queued'], [102, 'done']] }],
+        history: [],
+      },
+    }
+
+    const variants = ['A', 'B', 'C']
+    const names = { A: '表浏览器', B: '数据库概览', C: '最近查询' }
+    const readVariant = () => {
+      const key = new URLSearchParams(location.search).get('variant')
+      return variants.includes(key) ? key : 'A'
+    }
+    const app = document.querySelector('#app')
+    const connectionPicker = document.querySelector('#connection')
+    const lastTables = new Map()
+    let variant = readVariant()
+    let connection = connectionPicker.value
+    let tableName = ''
+    let tableTab = 'data'
+    let screen = 'landing'
+    let activeHistory = null
+    let draft = ''
+    let runState = null
+    let status = '已连接'
+
+    const current = () => connections[connection]
+    const currentTable = () => current().tables.find((table) => table.name === tableName)
+    const button = (label, action, style = '') => `<button type="button" data-action="${action}" class="${style}">${label}</button>`
+    const heading = (title, subtitle, actions = '') => `<div class="heading"><div><h1>${title}</h1><p class="muted">${subtitle}</p></div><div class="actions">${actions}</div></div>`
+    const sqlButton = () => button('SQL Editor', 'new-sql', 'primary')
+    const landingButton = () => button(`返回${names[variant]}`, 'landing', 'quiet')
+    const tableOptions = () => `<option value="" ${tableName ? '' : 'selected'} disabled>选择表或视图</option>${current().tables.map((table) => `<option value="${table.name}" ${tableName === table.name ? 'selected' : ''}>${table.name}</option>`).join('')}`
+    const grid = (headers, rows, style = '') => `<div class="grid-scroll"><table class="${style}"><thead><tr>${headers.map((header) => `<th scope="col">${header}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((field) => `<td>${field}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+
+    function tableBrowser() {
+      const table = currentTable()
+      const controls = `<div class="toolbar"><h2>表数据</h2><select id="table-picker" aria-label="表或视图">${tableOptions()}</select>${table ? `<div class="tabs cluster"><button data-action="data" aria-pressed="${tableTab === 'data'}">数据</button><button data-action="schema" aria-pressed="${tableTab === 'schema'}">结构</button></div>` : ''}</div>`
+      const content = !table
+        ? `<div class="empty"><strong>选择要查看的表</strong><p class="muted">选中后会在这里显示样例数据。</p>${button('选择表', 'choose-table', 'primary')}</div>`
+        : tableTab === 'schema'
+          ? grid(['字段', '类型', '键'], table.schema.map(([column, type, key]) => [`<code>${column}</code>`, `<code>${type}</code>`, key || '—']))
+          : `${grid(['#', ...table.schema.map(([column]) => column)], table.rows.map((row, index) => [index + 1, ...row]), 'data')}<div class="foot">${table.rows.length} 行示例数据</div>`
+      return heading(table ? table.name : '表浏览器', connectionPicker.selectedOptions[0].text, (variant === 'A' ? '' : landingButton()) + sqlButton())
+        + `<section class="surface workspace">${controls}${content}</section>`
+    }
+
+    function directoryRows(filter = '') {
+      const matching = current().tables.filter((table) => table.name.includes(filter.toLowerCase().trim()))
+      if (!matching.length) return '<p class="contents-empty muted">没有匹配的表或视图。</p>'
+      const rows = matching.map((table) => [
+        `<code>${table.name}</code>`, table.type, table.schema.length,
+        `<button data-action="open-table" data-table="${table.name}" aria-label="查看 ${table.name} 的数据">看数据</button> <button data-action="open-schema" data-table="${table.name}" aria-label="查看 ${table.name} 的结构">看结构</button>`,
+      ])
+      return grid(['名称', '类型', '字段数', '打开'], rows, 'directory')
+    }
+
+    function databaseOverview() {
+      const tables = current().tables.filter((table) => table.type === '表').length
+      const views = current().tables.length - tables
+      return heading('数据库概览', `${tables} 张表 · ${views} 个视图`, sqlButton())
+        + `<section class="surface workspace"><div class="directory-tools"><h2>表与视图</h2><input id="table-search" type="search" placeholder="搜索表名" aria-label="搜索表名"></div><div id="directory-rows">${directoryRows()}</div></section>`
+    }
+
+    function recentQueries() {
+      const entries = current().history
+      const list = entries.map((entry, index) => `<button class="history-entry" aria-pressed="${activeHistory === index}" data-action="history-entry" data-index="${index}"><strong>${entry.title}</strong><code>${entry.sql.replaceAll('\n', ' ')}</code><span class="muted small">${entry.meta}</span></button>`).join('')
+      const details = activeHistory === null
+        ? `<div class="empty"><strong>${entries.length ? '选择一条 SQL' : '还没有查询记录'}</strong><p class="muted">${entries.length ? '选中后可查看完整语句，并继续编辑。' : '打开 SQL Editor 可以开始一条新查询。'}</p></div>`
+        : `<div class="toolbar"><h2>${entries[activeHistory].title}</h2>${button('在 SQL Editor 中打开', 'history-sql', 'primary')}</div><div class="draft-body"><textarea id="history-preview" readonly aria-label="历史 SQL"></textarea><p class="muted">${entries[activeHistory].meta}</p></div>`
+      return heading('最近查询', connectionPicker.selectedOptions[0].text, button('浏览表', 'browse', 'quiet') + sqlButton())
+        + `<section class="surface history-layout"><aside class="history-list"><h2>查询记录</h2>${list || '<p class="muted">当前连接暂无历史。</p>'}</aside><div class="history-editor">${details}</div></section>`
+    }
+
+    function sqlEditor() {
+      const controls = activeHistory === null ? '' : button('运行示例', 'run-example', 'primary')
+      const result = runState === 'edited'
+        ? '<div class="foot" role="status">恢复历史 SQL 原文即可查看对应的预设结果。</div>'
+        : runState ? `<div class="foot" role="status">模拟结果 · ${runState.rows.length} 行</div>${grid(runState.headers, runState.rows)}` : ''
+      return heading('SQL Editor', connectionPicker.selectedOptions[0].text, landingButton())
+        + `<section class="surface"><div class="toolbar"><h2>SQL 草稿</h2>${controls}</div><div class="draft-body"><textarea class="sql-draft" id="sql-draft" aria-label="SQL 草稿" placeholder="输入 SQL…" spellcheck="false"></textarea></div><div id="sql-result">${result}</div></section>`
+    }
+
+    function render() {
+      document.querySelector('#variant-label').textContent = `${variant} / ${names[variant]}`
+      document.querySelector('#connection-state').textContent = status
+      app.innerHTML = screen === 'sql' ? sqlEditor() : screen === 'table' || variant === 'A' ? tableBrowser() : variant === 'B' ? databaseOverview() : recentQueries()
+      const historyPreview = document.querySelector('#history-preview')
+      const sqlDraft = document.querySelector('#sql-draft')
+      if (historyPreview) historyPreview.value = current().history[activeHistory].sql
+      if (sqlDraft) sqlDraft.value = draft
+    }
+
+    function showLanding() {
+      screen = 'landing'
+      tableName = lastTables.get(connection) || ''
+      tableTab = 'data'
+      activeHistory = null
+      render()
+    }
+
+    function selectTable(name, tab = 'data') {
+      tableName = name
+      lastTables.set(connection, name)
+      tableTab = tab
+      screen = 'table'
+      render()
+    }
+
+    function cycle(offset) {
+      variant = variants[(variants.indexOf(variant) + offset + variants.length) % variants.length]
+      const url = new URL(location.href)
+      url.searchParams.set('variant', variant)
+      if (url.protocol !== 'file:') history.replaceState(null, '', url)
+      else location.replace(url)
+      showLanding()
+    }
+
+    app.addEventListener('click', (event) => {
+      const target = event.target.closest('[data-action]')
+      if (!target) return
+      switch (target.dataset.action) {
+        case 'landing': showLanding(); break
+        case 'choose-table': {
+          const picker = document.querySelector('#table-picker')
+          picker.focus()
+          if (typeof picker.showPicker === 'function') picker.showPicker()
+          break
+        }
+        case 'data': tableTab = 'data'; render(); break
+        case 'schema': tableTab = 'schema'; render(); break
+        case 'open-table': selectTable(target.dataset.table); break
+        case 'open-schema': selectTable(target.dataset.table, 'schema'); break
+        case 'browse': screen = 'table'; render(); break
+        case 'history-entry': activeHistory = Number(target.dataset.index); render(); break
+        case 'history-sql': draft = current().history[activeHistory].sql; runState = null; screen = 'sql'; render(); break
+        case 'new-sql': draft = ''; activeHistory = null; runState = null; screen = 'sql'; render(); break
+        case 'run-example': {
+          const entry = current().history[activeHistory]
+          runState = draft.trim() === entry.sql.trim() ? entry.result : 'edited'
+          render()
+          break
+        }
+      }
+    })
+
+    app.addEventListener('change', (event) => {
+      if (event.target.id === 'table-picker') selectTable(event.target.value)
+    })
+    app.addEventListener('input', (event) => {
+      if (event.target.id === 'table-search') document.querySelector('#directory-rows').innerHTML = directoryRows(event.target.value)
+      if (event.target.id === 'sql-draft') {
+        draft = event.target.value
+        runState = null
+        document.querySelector('#sql-result').replaceChildren()
+      }
+    })
+    connectionPicker.addEventListener('change', () => {
+      connection = connectionPicker.value
+      status = '已连接'
+      showLanding()
+    })
+    document.querySelector('#reconnect').addEventListener('click', () => {
+      status = '已重连'
+      showLanding()
+    })
+    document.querySelector('#previous').addEventListener('click', () => cycle(-1))
+    document.querySelector('#next').addEventListener('click', () => cycle(1))
+    document.addEventListener('keydown', (event) => {
+      if (event.target.closest('input, textarea, select, [contenteditable]') || event.altKey || event.metaKey || event.ctrlKey) return
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      event.preventDefault()
+      cycle(event.key === 'ArrowLeft' ? -1 : 1)
+    })
+    showLanding()
+  </script>
+</body>
+</html>

@@ -3,12 +3,16 @@
 const assert = require('assert')
 const Module = require('module')
 
+let lensProvider = undefined
 let panels = []
 let posted = []
 let registered = new Map()
 let warned = []
 let errors = []
 let logs = []
+const openedDocuments = []
+const history = []
+const executed = []
 
 const disposable = () => ({ dispose() {} })
 const vscode = {
@@ -43,14 +47,18 @@ const vscode = {
         showWarningMessage: (message) => { warned.push(message); return Promise.resolve(undefined) },
         showInformationMessage: () => Promise.resolve(undefined),
         createOutputChannel: () => ({ appendLine: (line) => logs.push(line), append: () => {}, dispose: () => {} }),
+        showTextDocument: async () => ({}),
         withProgress: async (_options, task) => task(),
         activeTextEditor: undefined,
     },
     commands: { registerCommand: (id, handler) => { registered.set(id, handler); return disposable() } },
-    languages: { registerCodeLensProvider: () => disposable(), registerCompletionItemProvider: () => disposable() },
+    languages: {
+        registerCodeLensProvider: (_selector, provider) => { lensProvider = provider; return disposable() },
+        registerCompletionItemProvider: () => disposable(),
+    },
     workspace: {
         fs: { readFile: async () => Buffer.from('<html><script src="/assets/results.js"></script></html>') },
-        openTextDocument: async () => ({}), showTextDocument: async () => ({}),
+        openTextDocument: async (document) => { openedDocuments.push(document); return document },
         onDidCloseTextDocument: () => disposable(),
         textDocuments: [],
         workspaceFolders: [],
@@ -63,10 +71,14 @@ Module._load = function (request, ...args) { return request === 'vscode' ? vscod
 const { registerQueryEditor } = require('./extension.js')
 
 const context = { subscriptions: [], workspaceState: { keys: () => [], get: () => undefined, update: async () => {} }, extensionUri: { path: '/ext', scheme: 'file' } }
-const controller = registerQueryEditor(context, { openSnapshot: () => {} })
+const controller = registerQueryEditor(context, { openSnapshot: () => {}, onExecuted: (session, entry) => history.push({ session, ...entry }) })
 
 const client = {
-    query: async (sql, params) => ({ columns: ['conversation_id', 'kind'], records: [{ conversation_id: params[0], kind: 'chunk' }] }),
+    query: async (sql, params) => {
+        executed.push({ sql, params })
+        if (sql.includes('missing_table')) { throw new Error('Missing table') }
+        return { columns: ['conversation_id', 'kind'], records: [{ conversation_id: params[0], kind: 'chunk' }] }
+    },
     request() {}, close: async () => {}, label: 'test',
 }
 controller.addConnection('local/evaluation', client)
@@ -85,6 +97,49 @@ controller.addConnection('local/evaluation', client)
     assert.strictEqual(messages[0].tabs[0].running, true, 'the first post is the running tab')
     assert.deepStrictEqual(messages[1].tabs[0].rows, [['abc', 'chunk']], 'the second post carries the rows')
     assert.ok(!messages[1].tabs[0].running, 'the filled tab is no longer running')
+    assert.strictEqual(history.length, 1)
+    assert.strictEqual(history[0].session, 'local/evaluation')
+    assert.strictEqual(history[0].rows, 1)
+    assert.strictEqual(history[0].sql, "-- params: conversation_id='abc'\nSELECT * FROM turn_events WHERE conversation_id=:conversation_id")
+    await controller.open('local/evaluation', undefined, history[0].sql)
+    assert.strictEqual(openedDocuments[0].content, `-- database: local/evaluation\n\n${history[0].sql}\n`)
+    await controller.open('local/evaluation', undefined, '')
+    assert.strictEqual(openedDocuments[1].content, '-- database: local/evaluation\n\n')
+    assert.strictEqual(executed.length, 1)
+    await run('local/evaluation', 'SELECT * FROM missing_table', null)
+    assert.strictEqual(history.length, 1)
+
+    // Document-wide values: declared once, used by every statement, counted by the Run links.
+    {
+        const text = [
+            '-- database: local/evaluation',
+            '-- global params: chat_id = "chat-42"',
+            '',
+            'SELECT * FROM runs WHERE g_cid = :chat_id;',
+            '',
+            'SELECT * FROM turn_events WHERE conversation_id = :chat_id AND kind = ' + "'chunk';",
+        ].join('\n')
+        const doc = { languageId: 'sql', uri: { fsPath: '/q.sql' }, getText: () => text, lineAt: () => ({ text: '-- database: local/evaluation' }) }
+        const lenses = lensProvider.provideCodeLenses(doc)
+        assert.strictEqual(lenses.length, 2, 'one Run link per statement')
+        assert.strictEqual(lenses[0].command.title, '▶ Run (1 param)')
+        assert.strictEqual(lenses[1].command.title, '▶ Run (1 param)', 'the second statement inherits the same value')
+        assert.match(lenses[0].command.tooltip, /-- global params:/)
+        assert.deepStrictEqual(lenses[0].command.arguments.slice(0, 3), ['local/evaluation', 'SELECT * FROM runs WHERE g_cid = :chat_id', null])
+        assert.deepStrictEqual(JSON.parse(lenses[0].command.arguments[3]), [['chat_id', 'chat-42']])
+        // Clicking the second link runs it with the inherited value.
+        await run(...lenses[1].command.arguments)
+        assert.deepStrictEqual(executed[executed.length - 1], { sql: 'SELECT * FROM turn_events WHERE conversation_id = ? AND kind = \'chunk\'', params: ['chat-42'] })
+        // The history entry is self-contained: it carries the global value it used.
+        assert.strictEqual(history[history.length - 1].sql, "-- global params: chat_id = 'chat-42'\nSELECT * FROM turn_events WHERE conversation_id = :chat_id AND kind = 'chunk'")
+    }
+    // A name the document never declares is called out before the statement runs.
+    {
+        const text = ['-- database: local/evaluation', 'SELECT * FROM runs WHERE g_cid = :nobody;'].join('\n')
+        const doc = { languageId: 'sql', uri: { fsPath: '/q.sql' }, getText: () => text, lineAt: () => ({ text: '-- database: local/evaluation' }) }
+        const lenses = lensProvider.provideCodeLenses(doc)
+        assert.match(lenses[0].command.tooltip, /No value for :nobody/)
+    }
     console.log('log lines:'); for (const line of logs) { console.log('  ' + line) }
     process.exit(0)
 })().catch((err) => { console.error('FAILED:', err); process.exit(1) })

@@ -19,26 +19,48 @@ Every statement the extension sends is checked twice: an allow list on the clien
 session on the server (`SET SESSION TRANSACTION READ ONLY`). `INSERT`, `UPDATE`, `DELETE`, DDL and
 `SET` cannot run.
 
+## Named parameters
+
+A `-- params:` line directly above a statement declares values for that statement only. A
+`-- global params:` line declares values for the whole document, so a value shared by several
+statements is written once. A statement's own `-- params:` block wins over a global value with the
+same name.
+
+```sql
+-- database: eval_product/evaluation
+-- global params: chat_id = 'chat-new-38b86028'
+
+SELECT * FROM runs WHERE g_cid = :chat_id;
+
+SELECT * FROM turn_events WHERE conversation_id = :chat_id AND kind = 'chunk';
+```
+
+- Every statement gets a `▶ Run` link that counts the placeholders it actually binds.
+- `-- global params:` may sit on any line; declaring the same name twice is an error, and a
+  malformed line reports its line number.
+- A `:name` with no value anywhere is reported before the statement is sent.
+
 ## Query history
 
-Every statement that `Custom query` runs successfully is kept in the **History** tab next to Data and
-Schema: the statement, the database it ran against, when it ran, how long it took and how many rows
-it returned.
+In VS Code, **Connect to MySQL** opens **Recent queries** for the selected connection. Successful
+queries from both **SQL Editor** and **Custom query** appear there with their execution time,
+duration, and row count. Select a query to preview it, then choose **Open in SQL Editor** to edit
+or run it manually. The **Table** tab opens the table browser, and **SQL Editor** starts a new draft.
 
-- Clicking an entry switches back to `Custom query` mode and runs the statement again. Replaying
-  gives you the **current** data, because only the statement is stored, never the rows.
+- In the standalone web viewer, **History** records successful `Custom query` statements and clicking
+  an entry runs it again in that viewer.
 - A statement executed twice in a row keeps one entry; different statements in between make new ones.
 - The newest 100 entries are kept, each statement is capped at 8,000 characters (marked
-  `truncated`), and the whole list is capped at 256KB.
+  `truncated`), and the whole list is capped at 256KB. In VS Code these limits apply per connection.
 - The list lives in the workspace state, so it survives a window reload, is not committed to the
-  repository and is not visible from another workspace. Statements are stored in plain text.
+  repository and is not visible from another workspace. Statements and any SQL parameter blocks are
+  stored in plain text. Earlier entries without a connection ID are available under **Previous history**.
 - Entries can be deleted one by one, or cleared with `Clear all` after a confirmation.
 
 ## Not supported
 
 - Writing data or structure. Use a dedicated MySQL client.
-- SQL completion, code lenses, syntax diagnostics and parameter binding. The extension has no SQL
-  analysis engine.
+- SQL completion and syntax diagnostics. The extension has no SQL analysis engine.
 - Detecting changes made by other clients. Use the **Refresh** button in the toolbar instead.
 - Multiple databases per connection, connection pools and TLS client certificates.
 
@@ -92,8 +114,8 @@ same value you would write after `-L`. Set `ssh.port` only when `~/.ssh/config` 
 fix the SSH port. The extension does not read a passphrase prompt: unlock the key in your agent and
 accept the host key once with a normal `ssh` login before the first connection.
 
-Run **SQLite3 Editor: Connect to MySQL** from the command palette and pick a connection. A session
-opens in a new tab; closing the tab closes the connection.
+Run **MySQL Viewer: Connect to MySQL** from the command palette and pick a connection. A session
+opens in a new tab. Use **MySQL Viewer: Disconnect** to close the connection.
 
 ## Development
 

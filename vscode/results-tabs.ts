@@ -80,3 +80,43 @@ export const statementSummary = (sql: string, max = 72): string => {
     }
     return tabLabel(text, max)
 }
+
+/**
+ * What tells two results of the same statement apart: the filter, taken from its first `WHERE`.
+ *
+ * It is cut from the right, not the left: the term that changed (a range, an id) sits at the end of
+ * the filter, so `WHERE conversation_id='chat-…' AND sequence BETWEEN 20 AND 27` keeps the `27` that
+ * a head-truncated label would have dropped. A statement without `WHERE` keeps its head.
+ */
+export const resultFragment = (sql: string, max = 64): string => {
+    const oneLine = statementSummary(sql, 400).replace(/\s+/g, " ").trim()
+    const where = /\bwhere\b/i.exec(oneLine)
+    if (where === null) { return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max - 1)}…` }
+    const clause = oneLine.slice(where.index)
+    if (clause.length <= max) { return clause }
+    // Cut at a condition boundary when one fits, so the fragment never starts mid-value.
+    const starts = conditionStarts(clause)
+    for (let index = starts.length - 1; index >= 0; index -= 1) {
+        const condition = clause.slice(starts[index]).trim()
+        if (condition.length + 2 <= max) { return `… ${condition}` }
+    }
+    return `…${clause.slice(clause.length - max + 1)}`
+}
+
+/**
+ * Offsets of the `AND` / `OR` that begin a condition. The `AND` of a `BETWEEN x AND y` pair is not
+ * one of them, otherwise `sequence BETWEEN 20 AND 27` would be cut down to `AND 27`.
+ */
+const conditionStarts = (clause: string): number[] => {
+    const starts: number[] = []
+    const pattern = /\s+(?:AND|OR)\s+/gi
+    let segmentStart = 0
+    let match: RegExpExecArray | null
+    while ((match = pattern.exec(clause)) !== null) {
+        const segment = clause.slice(segmentStart, match.index)
+        if (/\bBETWEEN\s+\S+$/i.test(segment)) { continue }
+        starts.push(match.index)
+        segmentStart = match.index
+    }
+    return starts
+}

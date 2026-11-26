@@ -1,9 +1,10 @@
 import vscode from "vscode"
 import { addTab, closeTab, replaceTab, statementSummary } from "./results-tabs"
 import type { ResultTab, ResultTabData } from "./results-tabs"
+import type { ParamValue } from "./sql-params"
 
 /** What Re-run needs: the statement as written plus its bound parameter values. */
-export type RerunPlan = { sql: string, params: unknown[] }
+export type RerunPlan = { sql: string, params: ParamValue[], display: string, source: string }
 
 export type ResultsController = {
     /**

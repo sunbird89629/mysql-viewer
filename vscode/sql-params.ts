@@ -1,11 +1,14 @@
 /**
  * Named parameters for statements in the SQL editor.
  *
- *     -- params: run_id = 'run_9d18', limit = 10
- *     SELECT * FROM runs WHERE id = :run_id LIMIT :limit
+ *     -- global params: chat_id = 'chat-42'
+ *     -- params: limit = 10
+ *     SELECT * FROM runs WHERE chat_id = :chat_id LIMIT :limit
  *
- * The `-- params:` comment directly above a statement declares values; every `:name` in the
- * statement (outside comments and literals) becomes a positional `?` for MySQL, bound in order.
+ * A `-- params:` comment directly above a statement declares values for that statement only.
+ * `-- global params:` declares values for the whole document, on any line, once per name. A local
+ * block wins over a global one with the same name. Every `:name` in the statement (outside comments
+ * and literals) becomes a positional `?` for MySQL, bound in order.
  */
 
 export type ParamValue = string | number | boolean | null
@@ -31,6 +34,7 @@ export const literalOf = (value: ParamValue): string => {
 }
 
 const PARAMS_LINE = /^--\s*params\s*:(.*)$/i
+const GLOBAL_PARAMS_LINE = /^--\s*global\s+params\s*:(.*)$/i
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** The `-- params:` text for a statement that starts at `startLine`, or `null` when there is none. */
@@ -43,6 +47,32 @@ export const paramsBlockAt = (lines: readonly string[], startLine: number): stri
         if (match) { return (match[1] ?? "").trim() }
     }
     return null
+}
+
+/**
+ * Every `-- global params:` line of the document, merged into one table. A name declared twice is an
+ * error: silently letting the later line win hides a copy-paste mistake.
+ */
+export const globalParamsOf = (lines: readonly string[]): ParsedParams => {
+    const values = new Map<string, ParamValue>()
+    const errors: string[] = []
+    const declaredOn = new Map<string, number>()
+    lines.forEach((line, index) => {
+        const match = GLOBAL_PARAMS_LINE.exec(line.trim())
+        if (match === null) { return }
+        const parsed = parseParams((match[1] ?? "").trim())
+        for (const error of parsed.errors) { errors.push(`Line ${index + 1}: ${error}`) }
+        for (const [name, value] of parsed.values) {
+            const previous = declaredOn.get(name)
+            if (previous !== undefined) {
+                errors.push(`Line ${index + 1}: -- global params: declares "${name}" again; it is already declared on line ${previous}.`)
+                continue
+            }
+            declaredOn.set(name, index + 1)
+            values.set(name, value)
+        }
+    })
+    return { values, errors }
 }
 
 /** Splits on commas that are not inside a quoted literal. */
@@ -162,21 +192,32 @@ export const placeholderNames = (sql: string): string[] => {
     return names
 }
 
+export type BindOptions = {
+    /**
+     * Names that the statement must use. Defaults to every value handed in; a merged document
+     * passes only the names of the statement's own `-- params:` block, so a global value used by
+     * another statement is not reported here.
+     */
+    mustBeUsed?: ReadonlySet<string>
+}
+
 /**
  * Turns `:name` into `?` and returns the values in order. Every placeholder must have a value and
- * every declared value must be used, so a typo fails before the statement reaches the server.
+ * every value that must be used has to appear, so a typo fails before the statement reaches the server.
  */
-export const bindParams = (sql: string, values: Map<string, ParamValue>): BindResult => {
+export const bindParams = (sql: string, values: Map<string, ParamValue>, options: BindOptions = {}): BindResult => {
     const names = placeholderNames(sql)
+    const mustBeUsed = options.mustBeUsed ?? new Set(values.keys())
     if (names.length === 0) {
-        if (values.size === 0) { return { sql, params: [], display: stripComments(sql) } }
-        return { error: `The statement uses no :name placeholder, but -- params: declares ${[...values.keys()].map((name) => `"${name}"`).join(", ")}.` }
+        const declared = [...values.keys()].filter((name) => mustBeUsed.has(name))
+        if (declared.length === 0) { return { sql, params: [], display: stripComments(sql) } }
+        return { error: `The statement uses no :name placeholder, but -- params: declares ${declared.map((name) => `"${name}"`).join(", ")}.` }
     }
     const missing = [...new Set(names)].filter((name) => !values.has(name))
     if (missing.length > 0) {
-        return { error: `Missing a value for ${missing.map((name) => `:${name}`).join(", ")}. Add it to the -- params: line.` }
+        return { error: `Missing a value for ${missing.map((name) => `:${name}`).join(", ")}. Add it to the -- params: line above the statement, or to -- global params:.` }
     }
-    const unused = [...values.keys()].filter((name) => !names.includes(name))
+    const unused = [...values.keys()].filter((name) => mustBeUsed.has(name) && !names.includes(name))
     if (unused.length > 0) {
         return { error: `-- params: declares ${unused.map((name) => `"${name}"`).join(", ")}, but the statement never uses it.` }
     }
@@ -241,6 +282,19 @@ export const bindParams = (sql: string, values: Map<string, ParamValue>): BindRe
         index += 1
     }
     return { sql: bound, params, display: tidy(display) }
+}
+
+/**
+ * The values a statement runs with: the document-wide ones, overridden by the block above the
+ * statement. Only the local block is checked for typos, because a global value may be there for
+ * another statement.
+ */
+export const prepareParams = (sql: string, block: string | null, globals: ReadonlyMap<string, ParamValue>): BindResult => {
+    const local = block === null ? { values: new Map<string, ParamValue>(), errors: [] as string[] } : parseParams(block)
+    if (local.errors.length > 0) { return { error: local.errors.join("\n") } }
+    const merged = new Map<string, ParamValue>(globals)
+    for (const [name, value] of local.values) { merged.set(name, value) }
+    return bindParams(sql, merged, { mustBeUsed: new Set(local.values.keys()) })
 }
 
 /** Removes comments while keeping the line breaks they contained. */

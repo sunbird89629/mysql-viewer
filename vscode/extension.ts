@@ -9,6 +9,9 @@ import { openTunnel } from "./ssh-tunnel"
 import type { Tunnel } from "./ssh-tunnel"
 import { registerQueryEditor } from "./native-query-editor"
 import { registerSqlCompletion } from "./sql-completion"
+import { createSnapshotStore } from "./snapshot-store"
+import { isHistoryEntry, mutateHistory, parseHistory } from "../ui/history-data"
+import type { HistoryMutation } from "../ui/history-data"
 export { registerQueryEditor } from "./native-query-editor"
 
 const packr = new Packr({ useRecords: false, preserveNumericTypes: true })
@@ -33,6 +36,9 @@ export const readConnections = (): MySqlConnectionConfig[] => {
 const connectionLabel = (config: MySqlConnectionConfig) => config.name || `${config.host}/${config.database}`
 
 export const activate = (context: vscode.ExtensionContext) => {
+    /** Bodies of the snapshot documents, kept after their tab closes so a restored tab is not blank. */
+    const snapshots = createSnapshotStore()
+
     /** Opens a read-only snapshot of a value in an editor tab; nothing is written back. */
     const openSnapshot = (content: string, name: string) => {
         const errors: ParseError[] = []
@@ -41,14 +47,14 @@ export const activate = (context: vscode.ExtensionContext) => {
         const text = isJSON ? applyEdits(content, format(content, undefined, { insertSpaces: true, tabSize: 2 })) : content
         const file = name.replace(/[\\/\x00-\x1f:*?"<>|]/g, "_").slice(0, 160) || "value snapshot"
         const uri = vscode.Uri.from({ scheme: "sqlite-editor-snapshot", path: `/${randomUUID()}/${file}.${isJSON ? "json" : "txt"}` })
-        snapshots.set(uri.toString(), text)
+        snapshots.remember(uri.toString(), text)
         void vscode.workspace.openTextDocument(uri)
-            .then((doc) => vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true }))
-            .then(undefined, (err: Error) => { snapshots.delete(uri.toString()); void vscode.window.showErrorMessage(`Could not open the snapshot: ${err.message}`) })
+            // Not a preview tab: replacing it with the next double click would close the document
+            // the user is still copying from.
+            .then((doc) => vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: false, preserveFocus: false }))
+            .then(undefined, (err: Error) => { snapshots.forget(uri.toString()); void vscode.window.showErrorMessage(`Could not open the snapshot: ${err.message}`) })
     }
 
-    const queryEditor = registerQueryEditor(context, { openSnapshot })
-    registerSqlCompletion(context, (session) => queryEditor.getClient(session))
     type Session = {
         key: string
         config: MySqlConnectionConfig
@@ -56,16 +62,45 @@ export const activate = (context: vscode.ExtensionContext) => {
         tunnel?: Tunnel
         panel?: vscode.WebviewPanel
         listener?: vscode.Disposable
+        landingTab: "history" | "table"
     }
     const sessions = new Map<string, Session>()
-    const snapshots = new Map<string, string>()
+    const historyKey = (session: Session) => `queryHistory:${session.key}`
+    const readHistory = (session: Session) => parseHistory(context.workspaceState.get(historyKey(session)))
+    let historyWrites = Promise.resolve()
+    const changeHistory = (session: Session, mutation: HistoryMutation) => {
+        const operation = historyWrites.then(async () => {
+            const entries = mutateHistory(readHistory(session), mutation)
+            await context.workspaceState.update(historyKey(session), entries)
+            void session.panel?.webview.postMessage({ type: "sqlite3-editor-query-history", entries })
+        })
+        historyWrites = operation.catch(() => undefined)
+        return operation
+    }
+    const queryEditor = registerQueryEditor(context, {
+        openSnapshot,
+        onExecuted: (key, result) => {
+            const session = sessions.get(key)
+            if (session === undefined) { return }
+            void changeHistory(session, {
+                action: "record",
+                entry: { ...result, database: session.config.database, truncated: false },
+            }).catch((err: Error) => { void vscode.window.showWarningMessage(`Could not save query history: ${err.message}`) })
+        },
+    })
+    registerSqlCompletion(context, (session) => queryEditor.getClient(session))
 
     /**
      * Opens (or reveals) the table browser of a session. Closing the panel only closes the view:
      * the connection, the SQL documents and the results panel stay alive until Disconnect.
      */
-    const attachViewer = async (session: Session, focus = false) => {
-        if (session.panel !== undefined) { session.panel.reveal(undefined, !focus); return }
+    const attachViewer = async (session: Session, tab: Session["landingTab"]) => {
+        session.landingTab = tab
+        if (session.panel !== undefined) {
+            session.panel.reveal()
+            void session.panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab })
+            return
+        }
         const panel = vscode.window.createWebviewPanel("sqlite3-editor.mysql", `${connectionLabel(session.config)} · ${session.config.database}`, vscode.ViewColumn.Active, {
             enableScripts: true,
             localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, "webview")],
@@ -78,8 +113,9 @@ export const activate = (context: vscode.ExtensionContext) => {
             session.listener = undefined
             session.panel = undefined
         })
-        panel.webview.html = (await vscode.workspace.fs.readFile(vscode.Uri.joinPath(context.extensionUri, "webview", "index.html"))).toString()
+        const html = (await vscode.workspace.fs.readFile(vscode.Uri.joinPath(context.extensionUri, "webview", "index.html"))).toString()
             .replace(/((?:src|href)=")\/([^"]+)(")/g, (_, m1, m2, m3) => m1 + panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "webview", m2)).toString() + m3)
+        if (session.panel !== panel) { return }
         const panelId = Math.random().toString(36)
         session.listener = panel.webview.onDidReceiveMessage(({ requestId, path: url, body, coalesceKey }: { requestId: number, path: string, body: Uint8Array, coalesceKey?: string }) => {
             const res = {
@@ -89,11 +125,13 @@ export const activate = (context: vscode.ExtensionContext) => {
             switch (url) {
                 case "/setState": {
                     const { key: stateKey, value } = packr.unpack(body) as { key: string, value: unknown }
+                    if (typeof stateKey !== "string" || stateKey.startsWith("queryHistory:")) { res.status(400).send("Invalid state key"); break }
                     context.workspaceState.update(stateKey, value)
                         .then(() => { res.send(packr.pack(null)) }, (err) => { res.status(400).send((err as Error).message) })
                     break
                 } case "/downloadState": {
-                    res.send(packr.pack(Object.fromEntries(context.workspaceState.keys().map((stateKey) => [stateKey, context.workspaceState.get(stateKey)]))))
+                    const keys = context.workspaceState.keys().filter((stateKey) => !stateKey.startsWith("queryHistory:"))
+                    res.send(packr.pack(Object.fromEntries(keys.map((stateKey) => [stateKey, context.workspaceState.get(stateKey)]))))
                     break
                 } case "/openRowInEditor": case "/openCellInEditor": {
                     // A read-only snapshot: the value is shown in an editor tab and never written back.
@@ -103,8 +141,24 @@ export const activate = (context: vscode.ExtensionContext) => {
                     res.send(packr.pack(null))
                     break
                 } case "/session": {
-                    // The webview has no other way to learn which database it is attached to.
-                    res.send(packr.pack({ database: session.config.database }))
+                    res.send(packr.pack({ database: session.config.database, tab: session.landingTab }))
+                    break
+                } case "/readQueryHistory": {
+                    void historyWrites.then(() => res.send(packr.pack(readHistory(session))))
+                    break
+                } case "/mutateQueryHistory": {
+                    const mutation = unpackr.unpack(body) as HistoryMutation | null
+                    if (mutation?.action === "record" || mutation?.action === "restore") {
+                        if (!isHistoryEntry(mutation.entry) || mutation.entry.database !== session.config.database
+                            || (mutation.action === "restore" && !Number.isSafeInteger(mutation.index))) {
+                            res.status(400).send("Invalid history entry")
+                            break
+                        }
+                    } else if (mutation?.action !== "clear" && !(mutation?.action === "remove" && Number.isSafeInteger(mutation.executedAt))) {
+                        res.status(400).send("Invalid history action")
+                        break
+                    }
+                    void changeHistory(session, mutation).then(() => res.send(packr.pack(null)), (err: Error) => res.status(400).send(err.message))
                     break
                 } case "/openNativeQuery": {
                     const { tableName, prefill } = unpackr.unpack(body) as { tableName?: string, prefill?: string }
@@ -138,7 +192,8 @@ export const activate = (context: vscode.ExtensionContext) => {
                 }
             }
         })
-        panel.reveal(undefined, !focus)
+        panel.webview.html = html
+        panel.reveal()
     }
 
     /** Ends a session: close the connection, its results and its table browser. */
@@ -190,13 +245,11 @@ export const activate = (context: vscode.ExtensionContext) => {
                 void vscode.window.showErrorMessage(`Could not connect to ${connectionLabel(picked.config)}: ${err instanceof Error ? err.message : String(err)}`)
                 return
             }
-            session = { key, config: picked.config, client, tunnel }
+            session = { key, config: picked.config, client, tunnel, landingTab: "history" }
             sessions.set(key, session)
             queryEditor.addConnection(key, client)
         }
-        // Open the browser behind, then land in the SQL document of this session.
-        await attachViewer(session)
-        await queryEditor.open(key).catch((err: Error) => { console.error("Opening the SQL document failed", err) })
+        await attachViewer(session, "history")
     }
 
     /** Reopens the table browser of an open session; the connection outlives its panel. */
@@ -206,7 +259,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         const picked = await vscode.window.showQuickPick(keys, { placeHolder: "Show the table browser of which session?" })
         if (picked === undefined) { return }
         const session = sessions.get(picked)
-        if (session !== undefined) { await attachViewer(session, true) }
+        if (session !== undefined) { await attachViewer(session, "table") }
     }
 
     const disconnect = async () => {
@@ -222,9 +275,15 @@ export const activate = (context: vscode.ExtensionContext) => {
         vscode.commands.registerCommand("sqlite3-editor.disconnectMySql", disconnect),
         { dispose: () => { for (const key of [...sessions.keys()]) { void endSession(key) } } },
         vscode.workspace.registerTextDocumentContentProvider("sqlite-editor-snapshot", {
-            provideTextDocumentContent: (uri) => snapshots.get(uri.toString()) ?? "",
+            provideTextDocumentContent: (uri) => snapshots.read(uri.toString()),
         }),
-        vscode.workspace.onDidCloseTextDocument((doc) => { if (doc.uri.scheme === "sqlite-editor-snapshot") { snapshots.delete(doc.uri.toString()) } }),
+        vscode.commands.registerCommand("sqlite3-editor.copyValue", async () => {
+            // A read-only editor answers ⌘C, but focus and empty selections make that unreliable;
+            // this command copies the whole snapshot whatever the selection is.
+            const editor = vscode.window.activeTextEditor
+            if (editor === undefined || editor.document.uri.scheme !== "sqlite-editor-snapshot") { return }
+            await vscode.env.clipboard.writeText(editor.document.getText())
+        }),
         vscode.commands.registerCommand("sqlite3-editor.connectMySql", connect),
     )
 }

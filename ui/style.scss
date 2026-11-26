@@ -465,6 +465,14 @@ dialog {
 .history-icon.history-delete:hover { color: var(--vscode-errorForeground, #b33d37); background: var(--vscode-inputValidation-errorBackground, #fbe9ea); }
 .history-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 2px 0; color: var(--vscode-descriptionForeground, #777); font-size: .9em; }
 .history-foot-spacer { flex: 1; }
+.history-preview-mode { max-width: none; }
+.history-split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; align-items: start; margin-top: 12px; }
+.history-split .history-list { margin: 0; max-height: 52vh; overflow: auto; }
+.history-preview { min-width: 0; min-height: 170px; border: 1px solid var(--td-border-color); border-radius: 5px; }
+.history-preview-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--td-border-color); }
+.history-preview .history-note { padding-inline: 12px; }
+.history-preview pre { padding: 10px 12px; overflow: auto; max-height: 46vh; user-select: text; font-family: var(--vscode-editor-font-family, monospace); }
+@media (max-width: 640px) { .history-split { grid-template-columns: 1fr; } }
 
 @media (max-width: 720px) {
     .history-view { padding: 14px 10px; }

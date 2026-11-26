@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MySQL Viewer · 结果面板导航方案对比</title>
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #fbf8ef;
+    --panel: #fffdf7;
+    --wash: #f0ebde;
+    --ink: #252d28;
+    --muted: #59645b;
+    --line: #ddd7c7;
+    --accent: #205943;
+    --accent-wash: #e6efe7;
+    --warn-wash: #f7ece0;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Consolas, monospace;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 64px; }
+  body { margin: 0; background: var(--paper); color: var(--ink); }
+  h1, h2, h3, h4, p, ul { margin: 0; }
+  h1 { font-size: clamp(24px, 2.6vw, 34px); line-height: 1.22; letter-spacing: -.03em; }
+  h2 { font-size: 20px; letter-spacing: -.02em; }
+  h3 { font-size: 16px; }
+  h4 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  code, .mono { font-family: var(--mono); }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button, input { border: 1px solid var(--line); border-radius: 7px; background: var(--panel); padding: 6px 10px; min-height: 32px; }
+  button:hover { background: var(--wash); }
+  button:disabled { cursor: default; opacity: .5; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .tag { display: inline-block; padding: 2px 7px; border: 1px solid var(--line); border-radius: 5px; font-size: 11px; color: var(--muted); vertical-align: 1px; }
+
+  /* ---------- 骨架 ---------- */
+  .topbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px max(18px, calc((100vw - 1180px) / 2)); background: var(--wash); border-bottom: 1px solid var(--line); }
+  .brand { font-weight: 750; letter-spacing: -.02em; }
+  .anchors { position: sticky; top: 0; z-index: 30; display: flex; gap: 4px; flex-wrap: wrap; padding: 8px max(18px, calc((100vw - 1180px) / 2)); background: #fbf8eff2; backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+  .anchors a { padding: 4px 9px; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: 12.5px; border: 1px solid transparent; }
+  .anchors a:hover { background: var(--wash); color: var(--ink); }
+  main { max-width: 1180px; margin: auto; padding: 26px 24px 96px; }
+  section + section { margin-top: 30px; }
+  .lede { max-width: 74ch; color: var(--muted); margin-top: 8px; }
+  .surface { background: var(--panel); border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 13px; border-bottom: 1px solid var(--line); }
+  .toolbar h2, .toolbar h3 { margin-right: auto; font-size: 14px; }
+  .foot { padding: 9px 13px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+
+  /* ---------- 表格 ---------- */
+  .grid-scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; text-align: left; font-size: 12.5px; }
+  th, td { padding: 7px 11px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { background: var(--wash); font-weight: 650; }
+  tbody tr:last-child td { border-bottom: 0; }
+  .grid td { font-family: var(--mono); }
+  .grid td.num { color: var(--accent); }
+  .grid td.payload { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+  .grid thead th { position: sticky; top: 0; z-index: 1; }
+
+  /* ---------- 现状：横向滚动的 tabstrip ---------- */
+  .now-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 8px 8px 0; background: var(--wash); border-bottom: 1px solid var(--line); }
+  .now-tab { display: flex; align-items: center; gap: 7px; max-width: 280px; padding: 5px 9px; border: 1px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; background: transparent; color: inherit; min-height: 0; }
+  .now-tab .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+  .now-tab .rows { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .now-tab[aria-selected="true"] { background: var(--panel); border-color: var(--line); font-weight: 650; }
+  .now-count { margin: auto 4px auto auto; padding: 0 4px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .now-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; padding: 10px 13px; border-bottom: 1px solid var(--line); }
+  .now-head .sql { margin: 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
+  .now-note { display: flex; gap: 8px; align-items: flex-start; padding: 10px 13px; background: var(--warn-wash); border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .now-note strong { white-space: nowrap; }
+
+  /* ---------- 方案块公共 ---------- */
+  .variant { display: grid; gap: 10px; }
+  .variant-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+  .variant-head h2 { margin: 0; }
+  .variant-head .idea { color: var(--muted); font-size: 13px; }
+  .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 10px; }
+  .note { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; }
+  .note h4 { margin-bottom: 5px; }
+  .note ul { padding-left: 16px; }
+  .note li { margin: 2px 0; font-size: 12.5px; }
+  .panel-body { min-height: 320px; }
+  .empty-hint { display: grid; place-items: center; min-height: 220px; color: var(--muted); }
+
+  /* ---------- A：左栏 ---------- */
+  .split { display: grid; grid-template-columns: 268px minmax(0, 1fr); min-height: 360px; }
+  .split-list { border-right: 1px solid var(--line); background: #f7f2e7; padding: 8px; overflow: auto; }
+  .entry { display: block; width: 100%; text-align: left; margin-bottom: 6px; padding: 7px 9px; border-radius: 8px; background: transparent; min-height: 0; }
+  .entry strong { display: block; font-size: 12.5px; }
+  .entry .frag { display: block; color: var(--ink); font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 2px 0; }
+  .entry .meta { display: block; color: var(--muted); font-size: 11px; }
+  .entry[aria-pressed="true"] { background: var(--accent-wash); border-color: #a9bfaf; }
+  .split-main { min-width: 0; display: flex; flex-direction: column; }
+  .split-main .grid-scroll { flex: 1; }
+
+  /* ---------- B：下拉 ---------- */
+  .picker { position: relative; }
+  .picker-button { display: flex; align-items: center; gap: 8px; max-width: 100%; }
+  .picker-button .caret { color: var(--muted); font-size: 10px; }
+  .picker-button .sel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+  .popover { position: absolute; left: 0; top: calc(100% + 5px); z-index: 40; width: min(430px, 92vw); padding: 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: 0 10px 26px #252d2822; }
+  .popover input { width: 100%; margin-bottom: 6px; }
+  .option { display: block; width: 100%; text-align: left; margin-bottom: 3px; padding: 6px 8px; border-radius: 6px; background: transparent; min-height: 0; }
+  .option .top { display: flex; gap: 7px; align-items: baseline; }
+  .option .frag { display: block; font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .option[aria-selected="true"] { background: var(--accent-wash); }
+  .option.active { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  /* ---------- C：堆叠 ---------- */
+  .stack { display: grid; gap: 8px; padding: 10px; max-height: 460px; overflow: auto; background: #f9f5ea; }
+  .stack-item { border: 1px solid var(--line); border-radius: 9px; background: var(--panel); overflow: hidden; }
+  .stack-head { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 11px; background: transparent; border: 0; border-radius: 0; text-align: left; min-height: 0; }
+  .stack-head .arrow { color: var(--muted); font-size: 10px; width: 10px; }
+  .stack-head .frag { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stack-head .meta { margin-left: auto; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .stack-head[aria-expanded="true"] { background: #f4efe2; }
+  .stack-body .grid-scroll { max-height: 220px; overflow: auto; }
+
+  /* ---------- D：分页器 ---------- */
+  .pager { display: flex; align-items: center; gap: 8px; }
+  .pager .counter { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .pager-title { display: flex; align-items: baseline; gap: 8px; max-width: 100%; }
+  .pager-title .frag { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .overlay-wrap { position: relative; }
+  .overlay { position: absolute; left: 0; top: calc(100% + 5px); z-index: 40; width: min(470px, 92vw); padding: 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: 0 10px 26px #252d2822; }
+  .overlay input { width: 100%; margin-bottom: 6px; }
+  .kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--wash); font-family: var(--mono); font-size: 11px; }
+
+  /* ---------- E：卡片 ---------- */
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)); gap: 10px; padding: 11px; }
+  .card { text-align: left; padding: 10px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); min-height: 0; display: grid; gap: 5px; }
+  .card:hover { background: #f7f2e7; }
+  .card .top { display: flex; gap: 8px; align-items: baseline; }
+  .card .frag { font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .meta { color: var(--muted); font-size: 11px; }
+  .card .preview { font-family: var(--mono); font-size: 10.5px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ---------- 对比表 ---------- */
+  .compare td:first-child, .compare th:first-child { white-space: nowrap; font-weight: 650; }
+  .compare td { vertical-align: top; }
+  .compare .good { color: var(--accent); }
+  .compare .bad { color: #a4442a; }
+
+  .verdict { display: grid; gap: 10px; }
+  .verdict-item { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 11px 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; }
+  .verdict-item b { color: var(--accent); }
+  .verdict-item p { font-size: 13px; }
+
+  @media (max-width: 760px) {
+    main { padding: 18px 13px 72px; }
+    .split { grid-template-columns: 1fr; }
+    .split-list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 190px; }
+    .verdict-item { grid-template-columns: 1fr; gap: 4px; }
+    /* 现状区块在窄屏上的溢出，正是要展示的问题，所以这里不修 */
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <span class="brand">MySQL Viewer</span>
+    <span class="tag">交互原型 · 模拟数据</span>
+    <span class="tag">结果面板导航</span>
+  </div>
+  <div class="small muted">5 条同前缀结果 · 一份假数据 · 五个可点方案</div>
+</header>
+
+<nav class="anchors">
+  <a href="#now">现状</a>
+  <a href="#compare">对比表</a>
+  <a href="#a">A 左侧列表</a>
+  <a href="#b">B 下拉选择器</a>
+  <a href="#c">C 纵向堆叠</a>
+  <a href="#d">D 分页器 + 浮层</a>
+  <a href="#e">E 卡片总览</a>
+  <a href="#verdict">结论</a>
+</nav>
+
+<main>
+  <section>
+    <h1>结果面板怎么摆 5 条结果？</h1>
+    <p class="lede">现在是一排页签。5 条语句都以 <code>SELECT * FROM turn_events…</code> 开头，页签名字就全一样，只能靠行数区分；页签还会横向滚出可视区。下面先用假数据复现这个问题，再给出五个替代方案 —— 每一个都能点。</p>
+  </section>
+
+  <!-- ============ 现状 ============ -->
+  <section id="now">
+    <div class="variant-head">
+      <h2>现状：一排同名页签</h2>
+      <span class="idea">标签 = 语句前 48 字，完整语句只在悬停时出现</span>
+    </div>
+    <div class="surface" style="margin-top:10px">
+      <div class="now-tabs" id="now-tabs" role="tablist" aria-label="结果页签"></div>
+      <div class="now-head">
+        <pre class="sql" id="now-sql"></pre>
+        <span class="small muted" id="now-meta"></span>
+      </div>
+      <div class="now-note">
+        <strong>问题所在</strong>
+        <span>页签名取自语句前缀，所以同一条语句改 <code>WHERE</code> 参数跑 4 次，得到的 4 个页签完全同名；第 5 个页签已经在可视区之外，横向滚动条是这个面板里最不该出现的东西。</span>
+      </div>
+      <div class="grid-scroll" id="now-grid"></div>
+      <div class="foot">点页签切换 —— 你会发现自己在靠「第几个」而不是名字找结果。</div>
+    </div>
+  </section>
+
+  <!-- ============ 对比表 ============ -->
+  <section id="compare">
+    <div class="variant-head"><h2>一眼对比</h2><span class="idea">判据固定，五个方案同一份数据</span></div>
+    <div class="surface" style="margin-top:10px">
+      <div class="grid-scroll">
+        <table class="compare">
+          <thead>
+            <tr>
+              <th scope="col">方案</th>
+              <th scope="col">横向空间</th>
+              <th scope="col">5 条同前缀的辨识度</th>
+              <th scope="col">切换成本</th>
+              <th scope="col">同时可见</th>
+              <th scope="col">窄面板 ≈520px</th>
+              <th scope="col">前端改动量</th>
+              <th scope="col">spec</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>A 左侧列表</td>
+              <td class="bad">~270px</td>
+              <td class="good">最高：左栏常驻，序号 + 差异片段 + 行数</td>
+              <td>1 次点击</td>
+              <td>全部标题</td>
+              <td class="bad">差，要退化为抽屉</td>
+              <td>中：两栏布局</td>
+              <td>要</td>
+            </tr>
+            <tr>
+              <td>B 下拉选择器</td>
+              <td class="good">0</td>
+              <td class="good">高：浮层里能放下完整标识</td>
+              <td>2 次点击</td>
+              <td>只当前一条</td>
+              <td class="good">最好</td>
+              <td>中：浮层 + 键盘</td>
+              <td>要</td>
+            </tr>
+            <tr>
+              <td>C 纵向堆叠</td>
+              <td class="good">0</td>
+              <td class="good">高：每块一个标题行</td>
+              <td>1 次点击（折叠/展开）</td>
+              <td>全部标题，展开项有表</td>
+              <td class="good">好，单列自然</td>
+              <td>中：需懒渲染，只渲染展开项</td>
+              <td>要</td>
+            </tr>
+            <tr>
+              <td>D 分页器 + 浮层</td>
+              <td class="good">0</td>
+              <td>中：靠标题文案，必要时展开浮层</td>
+              <td>1 次点击（‹ ›）或浮层</td>
+              <td>只当前一条</td>
+              <td class="good">好</td>
+              <td class="good">最小：页签 → 分页器</td>
+              <td>要</td>
+            </tr>
+            <tr>
+              <td>E 卡片总览</td>
+              <td class="good">0</td>
+              <td class="good">高：卡片带摘要与前 2 行预览</td>
+              <td>2 次点击（进 / 出）</td>
+              <td>全部卡片，不含完整表格</td>
+              <td class="good">好，卡片自动换列</td>
+              <td>中：多一层总览状态</td>
+              <td>要</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="foot">不管选哪个，下面「通用两件事」都得一起做：标签重写 + 键盘切换。否则方案 A 也只是把同名标签搬到了左侧。</div>
+    </div>
+  </section>
+
+  <!-- ============ A ============ -->
+  <section id="a">
+    <div class="variant">
+      <div class="variant-head"><h2>A · 左侧结果列表 + 主区</h2><span class="idea">像资源管理器：左边永远是全部结果的清单，右边是选中的那张表</span></div>
+      <div class="surface panel-body" id="panel-a"></div>
+      <div class="notes">
+        <div class="note"><h4>标识策略</h4><ul><li><code>#3</code> + <code>…BETWEEN 20 AND 27</code></li><li>行数与耗时在第三行</li><li>选中项整行高亮，不靠颜色区分名字</li></ul></div>
+        <div class="note"><h4>优点</h4><ul><li>5 条全部可见，不需要记忆</li><li>长语句也只占一行，全文可悬停查看</li><li>适合反复对照两个结果</li></ul></div>
+        <div class="note"><h4>代价</h4><ul><li>吃掉 270px 横向空间</li><li>窄面板要退化成抽屉，多一层状态</li></ul></div>
+        <div class="note"><h4>何时选</h4><ul><li>面板常宽 ≥ 900px</li><li>工作方式是「跑几条、互相对照」</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ B ============ -->
+  <section id="b">
+    <div class="variant">
+      <div class="variant-head"><h2>B · 顶部下拉选择器</h2><span class="idea">只留一个「当前结果」，点开才看到清单；面板永远是干净的一张表</span></div>
+      <div class="surface panel-body" id="panel-b"></div>
+      <div class="notes">
+        <div class="note"><h4>标识策略</h4><ul><li>按钮上：<code>#3 · …BETWEEN 20 AND 27 · 8 行</code></li><li>浮层里每项带序号、片段、行数、耗时</li><li>↑↓ 移动、Enter 选中、Esc 关闭</li></ul></div>
+        <div class="note"><h4>优点</h4><ul><li>零横向占用，窄面板最从容</li><li>只渲染一张表，DOM 最省</li><li>浮层可以放过滤框，结果多了也好找</li></ul></div>
+        <div class="note"><h4>代价</h4><ul><li>不展开就不知道还有几条</li><li>比 A 多一次点击</li></ul></div>
+        <div class="note"><h4>何时选</h4><ul><li>面板常驻很窄（侧栏 500px 左右）</li><li>多数时间只看最新一条</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ C ============ -->
+  <section id="c">
+    <div class="variant">
+      <div class="variant-head"><h2>C · 纵向堆叠（Notebook 风格）</h2><span class="idea">结果像单元格输出一样往下排，滚轮就是浏览；只有展开的那块渲染表格</span></div>
+      <div class="surface panel-body" id="panel-c"></div>
+      <div class="notes">
+        <div class="note"><h4>标识策略</h4><ul><li>每块头行：<code>#n</code> + 差异片段 + 行数 + 耗时</li><li>展开项头部着色，一眼看出当前在哪</li></ul></div>
+        <div class="note"><h4>优点</h4><ul><li>五个标题同时可见，滚动即可读</li><li>天然适合"从头往下看"的复核</li><li>窄屏不用改布局</li></ul></div>
+        <div class="note"><h4>代价</h4><ul><li>页面变长，想只看一条时显得吵</li><li>必须懒渲染，否则 5 × 500 行 DOM</li></ul></div>
+        <div class="note"><h4>何时选</h4><ul><li>以阅读、核对为主</li><li>结果集都不大（几十行）</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ D ============ -->
+  <section id="d">
+    <div class="variant">
+      <div class="variant-head"><h2>D · 分页器 + 快速切换浮层</h2><span class="idea">页签换成一个 ‹ 3 / 5 ›，名字放回标题行；要跳转就展开浮层搜索</span></div>
+      <div class="surface panel-body" id="panel-d"></div>
+      <div class="notes">
+        <div class="note"><h4>标识策略</h4><ul><li>标题行：<code>#3</code> + <code>…BETWEEN 20 AND 27</code> + <code>8 行 · 193 ms</code></li><li>浮层可搜「27」「payload」等任意片段</li><li><span class="kbd">⌘⌥←</span> / <span class="kbd">⌘⌥→</span> 直接切</li></ul></div>
+        <div class="note"><h4>优点</h4><ul><li>零横向占用，无横向滚动条</li><li>只渲染一张表，改动最小</li><li>键盘操作最顺</li></ul></div>
+        <div class="note"><h4>代价</h4><ul><li>同时只看到一条</li><li>标题文案必须写对，否则又把辨识问题藏回标题里</li></ul></div>
+        <div class="note"><h4>何时选</h4><ul><li>想用最小改动解决同名页签</li><li>已经习惯用键盘切结果</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ E ============ -->
+  <section id="e">
+    <div class="variant">
+      <div class="variant-head"><h2>E · 结果卡片总览</h2><span class="idea">先看五张摘要卡片（序号、片段、行数、耗时、前 2 行），点进去才是表</span></div>
+      <div class="surface panel-body" id="panel-e"></div>
+      <div class="notes">
+        <div class="note"><h4>标识策略</h4><ul><li>卡片标题带序号与差异片段</li><li>摘要行显示行数 / 耗时 / 列数</li><li>前 2 行预览，不用点开就知道是不是它</li></ul></div>
+        <div class="note"><h4>优点</h4><ul><li>"找回刚才那条结果"最快</li><li>一眼看到结果规模差异</li></ul></div>
+        <div class="note"><h4>代价</h4><ul><li>多一层状态，连续切结果反而慢</li><li>卡片预览会误导（首行未必有代表性）</li></ul></div>
+        <div class="note"><h4>何时选</h4><ul><li>把它当成 A / D 的附加「总览」入口</li><li>不建议单独做主要交互</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 通用两件事 ============ -->
+  <section id="common">
+    <div class="variant-head"><h2>通用两件事</h2><span class="idea">任何方案都要一起做，否则只是把问题搬了个位置</span></div>
+    <div class="notes" style="margin-top:10px">
+      <div class="note">
+        <h4>1 · 标签重写</h4>
+        <ul>
+          <li><code>#3 · WHERE …AND 27 · 8 行 · 193 ms</code></li>
+          <li>取语句里**变化的那段**（<code>WHERE</code> 之后）而不是开头</li>
+          <li>完全相同就退回序号：<code>#3</code> 仍然唯一</li>
+          <li>悬停显示完整语句（现在只在 <code>title</code> 里）</li>
+        </ul>
+      </div>
+      <div class="note">
+        <h4>2 · 键盘</h4>
+        <ul>
+          <li><span class="kbd">⌘⌥←</span> / <span class="kbd">⌘⌥→</span> 切结果（Win 用 <span class="kbd">Ctrl+Alt</span>）</li>
+          <li>浮层里 <span class="kbd">↑</span><span class="kbd">↓</span> 移动、<span class="kbd">Enter</span> 选中、<span class="kbd">Esc</span> 关闭</li>
+          <li>现有 <span class="kbd">Esc</span> 清选区、<span class="kbd">⌘C</span> 复制单元格不受影响</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 结论 ============ -->
+  <section id="verdict">
+    <div class="variant-head"><h2>结论</h2><span class="idea">推荐顺序，不是判决</span></div>
+    <div class="verdict" style="margin-top:10px">
+      <div class="verdict-item"><b>默认选 D</b><p>改动最小（页签 → 分页器 ⯑ 浮层），彻底消掉横向滚动，只渲染一张表；配上标签重写和 <span class="kbd">⌘⌥←</span><span class="kbd">⌘⌥→</span> 就够用。</p></div>
+      <div class="verdict-item"><b>宽面板选 A</b><p>面板常宽 ≥ 900px、经常把两个结果凑在一起看时，左侧清单比任何浮层都直接。</p></div>
+      <div class="verdict-item"><b>复核型选 C</b><p>工作方式是「一口气跑几条，再从头往下读」，堆叠式的连续滚动最省事；记得只渲染展开项。</p></div>
+      <div class="verdict-item"><b>窄面板选 B</b><p>面板常驻在侧栏（500px 左右）时，下拉选择器把横向空间还给了表格。</p></div>
+      <div class="verdict-item"><b>E 当附件</b><p>「结果太多、想扫一眼」的场景，可以给 D 或 A 加一个总览入口，不建议让它单独充当主交互。</p></div>
+    </div>
+    <div class="surface" style="margin-top:12px">
+      <div class="foot">本页只是对比原型：不连数据库、不打包、不影响扩展。选定后才动 <code>ui/results.tsx</code>、<code>results_style.scss</code> 与 spec。</div>
+    </div>
+  </section>
+</main>
+
+<script>
+/* ============================================================
+   模拟数据：一份，五个方案共用
+   ============================================================ */
+const CONVERSATION = 'chat-new-38b86028-52a4-4e2a-9b67-106b07d699ec'
+const TURN = 'MyRjX6EgG_Nx32S'
+const ATTEMPT = '52J_g_x9dIBmfZtg'
+const EVENT_COLUMNS = ['event_id', 'conversation_id', 'turn_id', 'attempt_id', 'sequence', 'kind', 'payload']
+const RUN_COLUMNS = ['id', 'g_cid', 'status', 'score', 'started_at']
+
+const KINDS = ['tool_call_started', 'timeline', 'reasoning', 'tool_call_progress', 'tool_call_finished']
+
+/** 一个稳定但看起来随机的后缀，省得手写 8 行假 id。 */
+const suffix = (seed) => {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  let value = seed * 2654435761 % 4294967296
+  let out = ''
+  for (let index = 0; index < 10; index += 1) {
+    value = (value * 1103515245 + 12345) % 2147483648
+    out += alphabet[value % alphabet.length]
+  }
+  return out
+}
+
+const turnRows = (from, to) => {
+  const rows = []
+  for (let sequence = from; sequence <= to; sequence += 1) {
+    const kind = KINDS[sequence % KINDS.length]
+    rows.push([
+      `${TURN}:${suffix(sequence)}`,
+      CONVERSATION,
+      TURN,
+      ATTEMPT,
+      String(sequence),
+      kind,
+      `{"type": "${kind}", "sequence": ${sequence}, "detail": "…"}`,
+    ])
+  }
+  return rows
+}
+
+const results = [
+  { id: 1, short: 'BETWEEN 1 AND 4', sql: "SELECT *\nFROM turn_events\nWHERE conversation_id='" + CONVERSATION + "'\nAND sequence BETWEEN 1 AND 4", columns: EVENT_COLUMNS, rows: turnRows(1, 4), ms: 12 },
+  { id: 2, short: 'BETWEEN 5 AND 8', sql: "SELECT *\nFROM turn_events\nWHERE conversation_id='" + CONVERSATION + "'\nAND sequence BETWEEN 5 AND 8", columns: EVENT_COLUMNS, rows: turnRows(5, 8), ms: 9 },
+  { id: 3, short: 'BETWEEN 20 AND 27', sql: "SELECT *\nFROM turn_events\nWHERE conversation_id='" + CONVERSATION + "'\nAND sequence BETWEEN 20 AND 27", columns: EVENT_COLUMNS, rows: turnRows(20, 27), ms: 193 },
+  { id: 4, short: 'BETWEEN 28 AND 31', sql: "SELECT *\nFROM turn_events\nWHERE conversation_id='" + CONVERSATION + "'\nAND sequence BETWEEN 28 AND 31", columns: EVENT_COLUMNS, rows: turnRows(28, 31), ms: 5 },
+  { id: 5, short: "runs · g_cid = 'chat-…'", sql: "SELECT *\nFROM runs\nWHERE g_cid='" + CONVERSATION + "'", columns: RUN_COLUMNS, rows: [['run_d2ecd6e9', CONVERSATION, 'completed', '96.50', '2026-11-26 17:31']], ms: 8 },
+]
+
+/* ============================================================
+   状态
+   ============================================================ */
+const state = {
+  now: 2,                 // 现状区块：当前页签下标
+  a: 2,                   // A：左栏选中项
+  b: 2,                   // B：当前结果
+  bOpen: false,           // B：浮层是否展开
+  bFilter: '',
+  bCursor: 2,
+  cExpanded: new Set([2]),// C：展开的结果 id（默认只展开最新一条）
+  d: 2,                   // D：当前结果
+  dOpen: false,
+  dFilter: '',
+  dCursor: 2,
+  eOpen: null,            // E：null = 总览，否则是结果下标
+}
+
+/* ============================================================
+   渲染工具
+   ============================================================ */
+const esc = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const label = (result) => `#${result.id}`
+const meta = (result) => `${result.rows.length} 行 · ${result.ms} ms`
+
+const grid = (result, options = {}) => {
+  const head = result.columns.map((column) => `<th scope="col">${esc(column)}</th>`).join('')
+  const body = result.rows.map((row) => `<tr>${row.map((field, index) => {
+    const numeric = /^-?\d+$/.test(field) && result.columns[index] === 'sequence'
+    const payload = result.columns[index] === 'payload'
+    return `<td class="${numeric ? 'num' : payload ? 'payload' : ''}">${esc(field)}</td>`
+  }).join('')}</tr>`).join('')
+  return `<div class="grid-scroll"${options.maxHeight ? ` style="max-height:${options.maxHeight}"` : ''}><table class="grid"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+}
+
+const option = (result, cursor, pressed) => `
+  <button type="button" class="option ${cursor ? 'active' : ''}" role="option" data-action="pick" data-index="${result.id - 1}"
+    aria-selected="${pressed}">
+    <span class="top"><strong>${label(result)}</strong><span class="small muted">${meta(result)}</span></span>
+    <span class="frag">${esc(result.short)}</span>
+  </button>`
+
+/* ============================================================
+   现状：复现同名页签
+   ============================================================ */
+const renderNow = () => {
+  const tabs = results.map((result, index) => `
+    <button type="button" class="now-tab" role="tab" aria-selected="${index === state.now}" data-action="now-select" data-index="${index}">
+      <span class="label">SELECT * FROM turn_events…</span>
+      <span class="rows">${result.rows.length} rows</span>
+    </button>`).join('')
+  document.querySelector('#now-tabs').innerHTML = `${tabs}<span class="now-count">${results.length} / 5</span>`
+  const current = results[state.now]
+  document.querySelector('#now-sql').textContent = current.sql
+  document.querySelector('#now-meta').textContent = `${meta(current)} · eval_product/evaluation`
+  document.querySelector('#now-grid').innerHTML = grid(current)
+}
+
+/* ============================================================
+   A：左侧列表 + 主区
+   ============================================================ */
+const renderA = () => {
+  const current = results[state.a]
+  const list = results.map((result, index) => `
+    <button type="button" class="entry" data-action="a-select" data-index="${index}" aria-pressed="${index === state.a}">
+      <strong>${label(result)}</strong>
+      <span class="frag">WHERE ${esc(result.short)}</span>
+      <span class="meta">${meta(result)} · ${result.columns.length} 列</span>
+    </button>`).join('')
+  document.querySelector('#panel-a').innerHTML = `
+    <div class="split">
+      <div class="split-list" aria-label="结果清单">${list}</div>
+      <div class="split-main">
+        <div class="toolbar">
+          <h3>${label(current)} · <span class="mono">WHERE ${esc(current.short)}</span></h3>
+          <span class="small muted">${meta(current)}</span>
+          <button type="button" class="quiet">Copy SQL</button>
+        </div>
+        ${grid(current)}
+        <div class="foot">左栏常驻：5 条结果全部可见，序号 + 差异片段 + 行数是名字之外的第三条线索。</div>
+      </div>
+    </div>`
+}
+
+/* ============================================================
+   B：下拉选择器
+   ============================================================ */
+const matches = (result, filter) => {
+  const needle = filter.trim().toLowerCase()
+  if (needle === '') { return true }
+  return `${result.id} ${result.short} ${result.ms} ${result.rows.length}`.toLowerCase().includes(needle)
+}
+
+const renderB = () => {
+  const current = results[state.b]
+  const visible = results.filter((result) => matches(result, state.bFilter))
+  const popover = !state.bOpen ? '' : `
+    <div class="popover" role="dialog" aria-label="选择结果">
+      <input type="search" id="b-filter" placeholder="过滤：序号、片段、行数…" value="${esc(state.bFilter)}" aria-label="过滤结果">
+      <div role="listbox">
+        ${visible.length === 0 ? '<p class="small muted" style="padding:6px 8px">没有匹配的结果。</p>' : visible.map((result) => option(result, result.id - 1 === state.bCursor, result.id === current.id)).join('')}
+      </div>
+      <p class="small muted" style="padding:6px 4px 0">↑ ↓ 移动 · Enter 选中 · Esc 关闭</p>
+    </div>`
+  document.querySelector('#panel-b').innerHTML = `
+    <div class="toolbar">
+      <div class="picker">
+        <button type="button" class="picker-button" data-action="b-toggle" aria-expanded="${state.bOpen}">
+          <span class="sel">${label(current)} · ${esc(current.short)} · ${current.rows.length} 行</span>
+          <span class="caret">▼</span>
+        </button>
+        ${popover}
+      </div>
+      <span class="small muted" style="margin-left:auto">${current.ms} ms · ${current.columns.length} 列</span>
+      <button type="button" class="quiet">Copy SQL</button>
+    </div>
+    ${grid(current)}
+    <div class="foot">面板永远只有一张表；清单只在点开时出现，零横向占用。</div>`
+}
+
+/* ============================================================
+   C：纵向堆叠
+   ============================================================ */
+const renderC = () => {
+  const items = results.map((result) => {
+    const expanded = state.cExpanded.has(result.id - 1)
+    return `
+      <div class="stack-item">
+        <button type="button" class="stack-head" data-action="c-toggle" data-index="${result.id - 1}" aria-expanded="${expanded}">
+          <span class="arrow">${expanded ? '▾' : '▸'}</span>
+          <strong>${label(result)}</strong>
+          <span class="frag">WHERE ${esc(result.short)}</span>
+          <span class="meta">${meta(result)}</span>
+        </button>
+        ${expanded ? `<div class="stack-body">${grid(result, { maxHeight: '220px' })}</div>` : ''}
+      </div>`
+  }).join('')
+  document.querySelector('#panel-c').innerHTML = `
+    <div class="toolbar">
+      <h3>5 条结果 · 按执行顺序</h3>
+      <button type="button" class="quiet" data-action="c-collapse">折叠全部</button>
+      <button type="button" class="quiet" data-action="c-expand">全部展开</button>
+    </div>
+    <div class="stack">${items}</div>
+    <div class="foot">只有展开项渲染表格 —— 否则 5 × 500 行的 DOM 会拖慢面板。</div>`
+}
+
+/* ============================================================
+   D：分页器 + 快速切换浮层
+   ============================================================ */
+const renderD = () => {
+  const current = results[state.d]
+  const visible = results.filter((result) => matches(result, state.dFilter))
+  const overlay = !state.dOpen ? '' : `
+    <div class="overlay" role="dialog" aria-label="切换结果">
+      <input type="search" id="d-filter" placeholder="搜索：27、payload、runs…" value="${esc(state.dFilter)}" aria-label="搜索结果">
+      <div role="listbox">
+        ${visible.length === 0 ? '<p class="small muted" style="padding:6px 8px">没有匹配的结果。</p>' : visible.map((result) => option(result, result.id - 1 === state.dCursor, result.id === current.id)).join('')}
+      </div>
+      <p class="small muted" style="padding:6px 4px 0">↑ ↓ 移动 · Enter 选中 · Esc 关闭</p>
+    </div>`
+  document.querySelector('#panel-d').innerHTML = `
+    <div class="toolbar">
+      <div class="pager">
+        <button type="button" data-action="d-prev" aria-label="上一条结果" ${state.d === 0 ? 'disabled' : ''}>‹</button>
+        <span class="counter">${state.d + 1} / ${results.length}</span>
+        <button type="button" data-action="d-next" aria-label="下一条结果" ${state.d === results.length - 1 ? 'disabled' : ''}>›</button>
+      </div>
+      <div class="overlay-wrap">
+        <button type="button" class="pager-title" data-action="d-toggle" aria-expanded="${state.dOpen}">
+          <strong>${label(current)}</strong>
+          <span class="frag">WHERE ${esc(current.short)}</span>
+          <span class="small muted">${meta(current)}</span>
+          <span class="caret muted">▾</span>
+        </button>
+        ${overlay}
+      </div>
+      <button type="button" class="quiet">Copy SQL</button>
+    </div>
+    ${grid(current)}
+    <div class="foot">焦点在本区块内时可用 <span class="kbd">←</span> <span class="kbd">→</span> 切换（真实实现用 ⌘⌥←/→，避免和单元格选择冲突）。</div>`
+}
+
+/* ============================================================
+   E：卡片总览
+   ============================================================ */
+const renderE = () => {
+  const panel = document.querySelector('#panel-e')
+  if (state.eOpen !== null) {
+    const current = results[state.eOpen]
+    panel.innerHTML = `
+      <div class="toolbar">
+        <button type="button" class="quiet" data-action="e-back">← 总览</button>
+        <h3>${label(current)} · <span class="mono">WHERE ${esc(current.short)}</span></h3>
+        <span class="small muted">${meta(current)}</span>
+      </div>
+      ${grid(current)}
+      <div class="foot">从总览进来，返回键在原处，切回总览不丢状态。</div>`
+    return
+  }
+  const cards = results.map((result, index) => {
+    const preview = result.rows.slice(0, 2).map((row) => row.slice(0, 3).join(' · ')).join(' / ')
+    return `
+      <button type="button" class="card" data-action="e-open" data-index="${index}">
+        <span class="top"><strong>${label(result)}</strong><span class="small muted">${meta(result)}</span></span>
+        <span class="frag">WHERE ${esc(result.short)}</span>
+        <span class="meta">${result.columns.length} 列 · 前 2 行预览</span>
+        <span class="preview">${esc(preview)}</span>
+      </button>`
+  }).join('')
+  panel.innerHTML = `
+    <div class="toolbar"><h3>结果总览</h3><span class="small muted">点卡片进入完整表格</span></div>
+    <div class="cards">${cards}</div>
+    <div class="foot">适合「结果太多，先扫一眼」；连续切换不如 D 快。</div>`
+}
+
+/* ============================================================
+   总渲染与交互
+   ============================================================ */
+const render = () => {
+  renderNow(); renderA(); renderB(); renderC(); renderD(); renderE()
+  const bFilter = document.querySelector('#b-filter')
+  if (bFilter) { bFilter.focus(); bFilter.setSelectionRange(bFilter.value.length, bFilter.value.length) }
+  const dFilter = document.querySelector('#d-filter')
+  if (dFilter) { dFilter.focus(); dFilter.setSelectionRange(dFilter.value.length, dFilter.value.length) }
+}
+
+/** 浮层里第一次出现的结果下标，用来把 ↑↓ 的动作限制在可见项内。 */
+const cursorWithin = (filter, cursor) => {
+  const visible = results.map((result, index) => ({ result, index })).filter(({ result }) => matches(result, filter))
+  if (visible.length === 0) { return cursor }
+  const position = visible.findIndex(({ index }) => index === cursor)
+  return position === -1 ? visible[0].index : visible[position].index
+}
+
+const moveCursor = (filter, cursor, step) => {
+  const visible = results.map((result, index) => ({ result, index })).filter(({ result }) => matches(result, filter))
+  if (visible.length === 0) { return cursor }
+  const position = Math.max(0, visible.findIndex(({ index }) => index === cursor))
+  const next = (position + step + visible.length) % visible.length
+  return visible[next].index
+}
+
+document.body.addEventListener('click', (event) => {
+  const target = event.target.closest('[data-action]')
+  if (target === null) {
+    // 点空白处关掉浮层；但浮层内部的点击（输入框、提示文字）不能关掉自己。
+    if ((state.bOpen || state.dOpen) && event.target.closest('.popover, .overlay') === null) { state.bOpen = false; state.dOpen = false; render() }
+    return
+  }
+  const index = target.dataset.index === undefined ? null : Number(target.dataset.index)
+  switch (target.dataset.action) {
+    case 'now-select': state.now = index; break
+    case 'a-select': state.a = index; break
+    case 'b-toggle': state.bOpen = !state.bOpen; state.bCursor = state.b; break
+    case 'd-toggle': state.dOpen = !state.dOpen; state.dCursor = state.d; break
+    case 'pick':
+      if (state.bOpen) { state.b = index; state.bOpen = false }
+      else if (state.dOpen) { state.d = index; state.dOpen = false }
+      break
+    case 'c-toggle':
+      if (state.cExpanded.has(index)) { state.cExpanded.delete(index) } else { state.cExpanded.add(index) }
+      break
+    case 'c-collapse': state.cExpanded.clear(); break
+    case 'c-expand': state.cExpanded = new Set(results.map((_, position) => position)); break
+    case 'd-prev': state.d = Math.max(0, state.d - 1); break
+    case 'd-next': state.d = Math.min(results.length - 1, state.d + 1); break
+    case 'e-open': state.eOpen = index; break
+    case 'e-back': state.eOpen = null; break
+  }
+  render()
+})
+
+document.body.addEventListener('input', (event) => {
+  if (event.target.id === 'b-filter') { state.bFilter = event.target.value; state.bCursor = cursorWithin(state.bFilter, state.bCursor); render() }
+  if (event.target.id === 'd-filter') { state.dFilter = event.target.value; state.dCursor = cursorWithin(state.dFilter, state.dCursor); render() }
+})
+
+// 浮层里的键盘：↑↓ 移动、Enter 选中、Esc 关闭。
+document.body.addEventListener('keydown', (event) => {
+  const inB = event.target.id === 'b-filter'
+  const inD = event.target.id === 'd-filter'
+  if (inB || inD) {
+    const filter = inB ? state.bFilter : state.dFilter
+    if (event.key === 'ArrowDown') { event.preventDefault(); if (inB) { state.bCursor = moveCursor(filter, state.bCursor, 1) } else { state.dCursor = moveCursor(filter, state.dCursor, 1) } render(); return }
+    if (event.key === 'ArrowUp') { event.preventDefault(); if (inB) { state.bCursor = moveCursor(filter, state.bCursor, -1) } else { state.dCursor = moveCursor(filter, state.dCursor, -1) } render(); return }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      if (inB) { state.b = state.bCursor; state.bOpen = false } else { state.d = state.dCursor; state.dOpen = false }
+      render(); return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      if (inB) { state.bOpen = false } else { state.dOpen = false }
+      render(); return
+    }
+    return
+  }
+  // D 区块的 ←/→：只在焦点落在该区块内时生效，避免抢页面的滚动键。
+  if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && event.target.closest('#panel-d') !== null) {
+    event.preventDefault()
+    state.d = Math.min(results.length - 1, Math.max(0, state.d + (event.key === 'ArrowLeft' ? -1 : 1)))
+    render()
+  }
+})
+
+render()
+</script>
+</body>
+</html>
