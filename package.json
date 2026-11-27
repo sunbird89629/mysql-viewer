@@ -1,0 +1,25 @@
+{
+  "name": "mysql-viewer",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "//": "We do not include vscode/ in npm workspaces because vsce does not support it. We use concurrently instead of npm -ws because it has nicer output.",
+    "start": "concurrently --names \"ui,server\" \"cd ui && npm run _start\" \"cd node-http && npm start\"",
+    "test": "npm run test:vscode && npm run test:ui",
+    "test:vscode": "cd vscode && npm test",
+    "test:ui": "concurrently --names \"ui,server,test\" --success \"command-test\" --kill-others \"cd ui && npm run _start\" \"cd node-http && npm start\" \"cd ui && npm run _test\"",
+    "test:ui:debug": "concurrently --names \"ui,server,test\" --success \"command-test\" --kill-others \"cd ui && npm run _start\" \"cd node-http && npm start\" \"cd ui && npm run _test:debug\"",
+    "install": "cd vscode && npm i"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "GPL-3.0-only",
+  "workspaces": [
+    "ui",
+    "node-http"
+  ],
+  "devDependencies": {
+    "concurrently": "^7.6.0"
+  }
+}

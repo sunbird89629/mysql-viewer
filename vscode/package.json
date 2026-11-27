@@ -1,0 +1,202 @@
+{
+  "name": "mysql-viewer",
+  "displayName": "MySQL Viewer",
+  "version": "0.1.0",
+  "description": "Browse MySQL databases read-only, like a spreadsheet.",
+  "main": "extension.js",
+  "publisher": "sunbird",
+  "repository": {
+    "url": "https://github.com/sunbird89629/mysql-viewer",
+    "type": "git"
+  },
+  "bugs": {
+    "url": "https://github.com/sunbird89629/mysql-viewer/issues"
+  },
+  "scripts": {
+    "build": "pwsh ./build-dev.ps1 || ./build-dev.sh",
+    "vscode:prepublish": "npm run build:prod",
+    "test": "mkdir -p .tmp && npx esbuild mysql-guard.ts --bundle --platform=node --format=cjs --outfile=.tmp/mysql-guard.cjs && npx esbuild mysql-client.ts --bundle --platform=node --format=cjs --external:mysql2 --outfile=.tmp/mysql-client.cjs && npx esbuild sql-completion-core.ts --bundle --platform=node --format=cjs --outfile=.tmp/sql-completion-core.cjs && npx esbuild sql-statements.ts --bundle --platform=node --format=cjs --outfile=.tmp/sql-statements.cjs && npx esbuild results-tabs.ts --bundle --platform=node --format=cjs --outfile=.tmp/results-tabs.cjs && npx esbuild sql-params.ts --bundle --platform=node --format=cjs --outfile=.tmp/sql-params.cjs && npx esbuild ssh-tunnel.ts --bundle --platform=node --format=cjs --outfile=.tmp/ssh-tunnel.cjs && npx esbuild snapshot-store.ts --bundle --platform=node --format=cjs --outfile=.tmp/snapshot-store.cjs && npx esbuild database-explorer.ts --bundle --platform=node --format=cjs --external:vscode --outfile=.tmp/database-explorer.cjs && node database-explorer-test.cjs && node mysql-guard-test.cjs && node mysql-client-test.cjs && node ssh-tunnel-test.cjs && node snapshot-store-test.cjs && node sql-completion-test.cjs && node sql-statements-test.cjs && node results-tabs-test.cjs && node sql-params-test.cjs && node build-extension.cjs && node lens-run-test.cjs",
+    "build:prod": "pwsh ./build.ps1 || ./build.sh"
+  },
+  "engines": {
+    "vscode": "^1.71.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:sqlite3-editor.connectMySql",
+    "onCommand:sqlite3-editor.disconnectMySql",
+    "onCommand:sqlite3-editor.showBrowser",
+    "onCommand:sqlite3-editor.copyValue",
+    "onView:sqlite3-editor.databaseExplorer",
+    "onLanguage:sql"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "sqlite3-editor-explorer",
+          "title": "MySQL Viewer",
+          "icon": "media/database.svg"
+        }
+      ]
+    },
+    "views": {
+      "sqlite3-editor-explorer": [
+        {
+          "type": "webview",
+          "id": "sqlite3-editor.databaseExplorer",
+          "name": "Database Explorer"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "sqlite3-editor.connectMySql",
+        "title": "Connect to MySQL",
+        "category": "MySQL Viewer"
+      },
+      {
+        "command": "sqlite3-editor.runQuery",
+        "title": "Run Query",
+        "category": "MySQL Viewer"
+      },
+      {
+        "command": "sqlite3-editor.showBrowser",
+        "title": "Show Table Browser",
+        "category": "MySQL Viewer"
+      },
+      {
+        "command": "sqlite3-editor.disconnectMySql",
+        "title": "Disconnect",
+        "category": "MySQL Viewer"
+      },
+      {
+        "command": "sqlite3-editor.copyValue",
+        "title": "Copy Value",
+        "category": "MySQL Viewer"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "sqlite3-editor.runQuery",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "editorLangId == sql"
+      }
+    ],
+    "configuration": {
+      "properties": {
+        "sqlite3-editor.mysqlConnections": {
+          "type": "array",
+          "default": [],
+          "markdownDescription": "MySQL connections shown by **SQLite3 Editor: Connect to MySQL**. The password is stored in plain text in your settings, so it can be copied by Settings Sync or committed to a repository. Do not use this field for credentials you cannot expose.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "host",
+              "database"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Unique identifier used to keep sessions apart."
+              },
+              "name": {
+                "type": "string",
+                "description": "Label shown in the connection picker."
+              },
+              "host": {
+                "type": "string",
+                "markdownDescription": "Database host. When `ssh` is set, this is the address as seen **from the SSH server**."
+              },
+              "port": {
+                "type": "number",
+                "default": 3306,
+                "markdownDescription": "Database port. When `ssh` is set, this is the port as seen **from the SSH server**."
+              },
+              "user": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string",
+                "description": "Stored in plain text."
+              },
+              "database": {
+                "type": "string"
+              },
+              "ssh": {
+                "type": "object",
+                "required": [
+                  "host"
+                ],
+                "markdownDescription": "Start a local SSH forward before connecting: `ssh -N -L 127.0.0.1:<port>:<host>:<port> <ssh.host>`. Keys, agents and jump hosts come from `~/.ssh/config`. The tunnel closes with the session.",
+                "properties": {
+                  "host": {
+                    "type": "string",
+                    "markdownDescription": "`Host` alias from `~/.ssh/config`, or `user@host`."
+                  },
+                  "port": {
+                    "type": "number",
+                    "markdownDescription": "SSH port, when `~/.ssh/config` does not set one."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "sqlite3-editor.copyValue",
+          "when": "resourceScheme == 'sqlite-editor-snapshot'",
+          "group": "navigation"
+        },
+        {
+          "command": "sqlite3-editor.runQuery",
+          "when": "editorLangId == sql",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "sqlite3-editor.runQuery",
+          "when": "editorLangId == sql",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "keywords": [
+    "mysql",
+    "database",
+    "viewer",
+    "table",
+    "sql",
+    "schema",
+    "explorer"
+  ],
+  "author": "Howard Wang",
+  "license": "GPL-3.0-only",
+  "capabilities": {
+    "virtualWorkspaces": false,
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^18.7.18",
+    "@types/vscode": "^1.71.0",
+    "@vscode/vsce": "^2.16.0",
+    "esbuild": "^0.15.7"
+  },
+  "dependencies": {
+    "jsonc-parser": "3.2.0",
+    "msgpackr": "github:yy0931/msgpackr",
+    "mysql2": "^3.11.0"
+  }
+}

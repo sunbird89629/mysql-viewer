@@ -1,0 +1,165 @@
+# MySQL Viewer for VSCode
+
+A read-only MySQL browser for VS Code. It shows a database as pages of records, lets you sort and
+filter them, and runs read-only SQL. Nothing in this extension writes to the database.
+
+## What it does
+
+- Browse the tables and views of one database, 10 records per page. Long text and JSON columns are
+  read as a 1024-character prefix, so a page stays small; the whole value is fetched when you open
+  a cell or a row snapshot.
+- Sort by any column and filter across all columns. The database does the work, so both apply to the
+  whole result and not only to the visible page.
+- Inspect a table: its columns, its indexes and its `CREATE TABLE` statement.
+- Run `SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN`, `TABLE` and `VALUES` in the viewer or in a SQL document
+  with `Ctrl+Enter`.
+- Open a read-only JSON snapshot of a row in an editor tab.
+
+Every statement the extension sends is checked twice: an allow list on the client, and a read-only
+session on the server (`SET SESSION TRANSACTION READ ONLY`). `INSERT`, `UPDATE`, `DELETE`, DDL and
+`SET` cannot run.
+
+## Database Explorer
+
+Select **MySQL Viewer** in the Activity Bar to see the configured connections.
+Select **Connect** under a connection to open its database without opening the history page.
+The explorer never connects automatically.
+
+- Expand a table with its arrow to see fields and indexes. This does not read data rows.
+- Select the table name to open its full structure in the editor. The SQL results stay in their current panel.
+- Use **Filter tables** to find a table across open connections. Clear the filter to restore the previous tree.
+- Use **Refresh** after a schema change. Use **Disconnect** to close that session and its SSH tunnel.
+  Hiding the explorer does not close a session.
+
+## Named parameters
+
+A `-- params:` line directly above a statement declares values for that statement only. A
+`-- global params:` line declares values for the whole document, so a value shared by several
+statements is written once. A statement's own `-- params:` block wins over a global value with the
+same name.
+
+```sql
+-- database: eval_product/evaluation
+-- global params: chat_id = 'chat-new-38b86028'
+
+SELECT * FROM runs WHERE g_cid = :chat_id;
+
+SELECT * FROM turn_events WHERE conversation_id = :chat_id AND kind = 'chunk';
+```
+
+- Every statement gets a `▶ Run` link that counts the placeholders it actually binds.
+- `-- global params:` may sit on any line; declaring the same name twice is an error, and a
+  malformed line reports its line number.
+- A `:name` with no value anywhere is reported before the statement is sent.
+
+## Query history
+
+In VS Code, **Connect to MySQL** opens **Recent queries** for the selected connection. Successful
+queries from both **SQL Editor** and **Custom query** appear there with their execution time,
+duration, and row count. Select a query to preview it, then choose **Open in SQL Editor** to edit
+or run it manually. The **Table** tab opens the table browser, and **SQL Editor** starts a new draft.
+
+- In the standalone web viewer, **History** records successful `Custom query` statements and clicking
+  an entry runs it again in that viewer.
+- A statement executed twice in a row keeps one entry; different statements in between make new ones.
+- The newest 100 entries are kept, each statement is capped at 8,000 characters (marked
+  `truncated`), and the whole list is capped at 256KB. In VS Code these limits apply per connection.
+- The list lives in the workspace state, so it survives a window reload, is not committed to the
+  repository and is not visible from another workspace. Statements and any SQL parameter blocks are
+  stored in plain text. Earlier entries without a connection ID are available under **Previous history**.
+- Entries can be deleted one by one, or cleared with `Clear all` after a confirmation.
+
+## Not supported
+
+- Writing data or structure. Use a dedicated MySQL client.
+- SQL completion and syntax diagnostics. The extension has no SQL analysis engine.
+- Detecting changes made by other clients. Use the **Refresh** button in the toolbar instead.
+- Multiple databases per connection, connection pools and TLS client certificates.
+
+## Configure a connection
+
+Add entries to `sqlite3-editor.mysqlConnections`:
+
+```json
+{
+  "sqlite3-editor.mysqlConnections": [
+    {
+      "id": "local",
+      "name": "Local MySQL",
+      "host": "127.0.0.1",
+      "port": 3306,
+      "user": "viewer",
+      "password": "secret",
+      "database": "app"
+    }
+  ]
+}
+```
+
+`id`, `host` and `database` are required. Entries without them are ignored.
+
+> The password is stored in plain text in your settings, so Settings Sync can copy it and a
+> committed `settings.json` can expose it. Use a database user with read-only grants.
+
+### Reach the server through SSH
+
+When the server only accepts connections from an SSH host, add `ssh` to the entry. The extension
+runs `ssh -N -L 127.0.0.1:<local port>:<host>:<port> <ssh.host>` before it connects, and ends the
+process with the session. Keys, agents, ports and jump hosts come from `~/.ssh/config`, so a
+`Host` alias is enough:
+
+```json
+{
+  "id": "eval",
+  "name": "Evaluation",
+  "host": "10.0.0.12",
+  "port": 3306,
+  "user": "viewer",
+  "password": "secret",
+  "database": "app",
+  "ssh": { "host": "bastion" }
+}
+```
+
+With `ssh` set, `host` and `port` are the database address **as seen from the SSH server**, the
+same value you would write after `-L`. Set `ssh.port` only when `~/.ssh/config` does not already
+fix the SSH port. The extension does not read a passphrase prompt: unlock the key in your agent and
+accept the host key once with a normal `ssh` login before the first connection.
+
+Run **MySQL Viewer: Connect to MySQL** from the command palette and pick a connection. A session
+opens in a new tab. Use **MySQL Viewer: Disconnect** to close the connection.
+
+## Development
+
+```sh
+npm install                 # installs ui and node-http workspaces
+cd vscode && npm install    # the extension is not a workspace member
+
+MYSQL_URL=mysql://user:password@127.0.0.1:3306/database npm start
+```
+
+`npm start` runs the webview (Vite, port 5173) and the development server (`node-http`, port 8080).
+The development server speaks the same `/query` protocol as the extension host.
+
+To run the extension itself, press F5 in VS Code with `vscode/` as the workspace folder, or build a
+package:
+
+```sh
+cd vscode && ./build.sh && npx vsce package
+```
+
+## Tests
+
+```sh
+cd vscode && npm test       # read-only allow list
+npm run test:ui             # Playwright, needs MySQL
+```
+
+The Playwright suite needs a MySQL 8 server and a database it can create tables in:
+
+```sh
+MYSQL_URL=mysql://root:root@127.0.0.1:3306/viewer_test MYSQL_ALLOW_WRITES=1 npm run test:ui
+```
+
+`MYSQL_ALLOW_WRITES=1` exposes a test-only `/test/execute` endpoint so that the suite can seed
+fixtures. The extension itself never uses it.
