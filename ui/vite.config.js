@@ -20,6 +20,7 @@ export default defineConfig({
         rollupOptions: {
             // Two entries: the database viewer and the SQL result panel.
             input: {
+                explorer: path.resolve(__dirname, "explorer.html"),
                 main: path.resolve(__dirname, "index.html"),
                 results: path.resolve(__dirname, "results.html"),
             },

@@ -6,7 +6,7 @@ import * as remote from "./remote"
 import { Button, Highlight, renderContextmenu } from "./components"
 import { escapeIdentifier, getTableList } from "./dialect"
 import { Table, useTableStore } from "./table"
-import { SchemaView } from "./schema_view"
+import { SchemaView, ExplorerSchema } from "./schema_view"
 import { HistoryView } from "./history_view"
 import { ColumnPicker } from "./column_picker"
 import { useHistoryStore } from "./query-history"
@@ -54,7 +54,9 @@ const LoadingIndicator = () => {
 }
 
 /** The root element. */
-const App = ({ initialTab }: { initialTab: "data" | "history" }) => {
+const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history", initialStructure?: string }) => {
+    const [structure, setStructure] = useState(initialStructure)
+    const pendingStructure = useRef<string>()
     const [showQueryEditor, setShowQueryEditor] = useState(false)
     const errorMessage = useTableStore((s) => s.errorMessage)
     const tableList = useTableStore((s) => s.tableList)
@@ -80,7 +82,7 @@ const App = ({ initialTab }: { initialTab: "data" | "history" }) => {
 
     // Call preventDefault() on unhandled contextmenu events while the context menu is open
     useEventListener("contextmenu", (ev) => {
-        if (!document.querySelector<HTMLDialogElement>("#contextmenu")!.open) { return }
+        if (!document.querySelector<HTMLDialogElement>("#contextmenu")?.open) { return }
         if (ev.defaultPrevented) { return }
         ev.preventDefault()
         if (document.querySelector<HTMLDialogElement>("#contextmenu")!.open) {
@@ -136,15 +138,25 @@ const App = ({ initialTab }: { initialTab: "data" | "history" }) => {
         if (toQuery && viewerTab === "schema") { setViewerTab("data") }
         setQueryError("")
         // Leaving the query mode with an unexecuted draft asks first; the draft itself is kept either way.
-        if (!toQuery && queryDraftDirty) { setPendingLeaveQuery(true); return }
+        if (!toQuery && queryDraftDirty) { pendingStructure.current = undefined; setPendingLeaveQuery(true); return }
         setViewerQuery({ useCustomViewerQuery: toQuery }).catch(console.error)
     }
     const showTable = () => { setViewerTab("data"); switchMode(false) }
     useEventListener("message", ({ data }) => {
         if (!remote.isVSCode || data?.type !== "sqlite3-editor-viewer-tab") { return }
+        if (data.tab === "schema" && typeof data.tableName === "string") {
+            if (!structure && viewerTab !== "history" && useCustomViewerQuery && queryDraftDirty) {
+                pendingStructure.current = data.tableName
+                setPendingLeaveQuery(true)
+            } else { setStructure(data.tableName) }
+            return
+        }
+        setStructure(undefined)
+        pendingStructure.current = undefined
         if (data.tab === "history") { setViewerTab("history") }
         if (data.tab === "table") { showTable() }
     })
+    useEffect(() => { if (remote.isVSCode) { void remote.post("/viewerReady", {}).catch(console.error) } }, [])
     const applyFilter = (value: string) => {
         window.clearTimeout(filterTimer.current)
         setFilter(value).catch(console.error)
@@ -186,7 +198,7 @@ const App = ({ initialTab }: { initialTab: "data" | "history" }) => {
     const historyCount = useHistoryStore((s) => s.entries.length)
     /** The three top-level tabs: History is a view of its own, Table and Custom query keep the old modes. */
     const topTab = viewerTab === "history" ? "history" : useCustomViewerQuery ? "query" : "table"
-    const tableLoading = topTab === "table" && !tablesLoaded
+    const tableLoading = !structure && topTab === "table" && !tablesLoaded
     useEffect(() => {
         if (!tableLoading || tableLoadFailed) { return }
         let active = true
@@ -202,6 +214,8 @@ const App = ({ initialTab }: { initialTab: "data" | "history" }) => {
         return () => { active = false }
     }, [tableLoading, tableLoadFailed, setViewerQuery])
     const openSQL = (prefill: string) => { void remote.openNativeQuery(undefined, prefill).catch(console.error) }
+
+    if (structure) { return <ExplorerSchema key={structure} name={structure} onBack={() => setStructure(undefined)} /> }
 
     return <>
         {/* @vscode/codicons/dist/codicon.svg, https://github.com/microsoft/vscode-codicons, Attribution 4.0 International */}
@@ -371,8 +385,11 @@ const App = ({ initialTab }: { initialTab: "data" | "history" }) => {
             <h2 class="pb-2 pl-0 text-center [font-size:120%]">This query has not been run</h2>
             <p class="pb-3 text-center">The draft is kept, and you can continue editing it next time.</p>
             <div class="float-right">
-                <Button class="mr-1" onClick={() => { setPendingLeaveQuery(false); leaveQueryDialogRef.current?.close() }} data-testid="query-dialog > keep-editing">Keep editing</Button>
-                <Button secondary={true} onClick={() => { setPendingLeaveQuery(false); leaveQueryDialogRef.current?.close(); setViewerQuery({ useCustomViewerQuery: false }).catch(console.error) }} data-testid="query-dialog > keep-draft">Keep draft and go back</Button>
+                <Button class="mr-1" onClick={() => { pendingStructure.current = undefined; setPendingLeaveQuery(false); leaveQueryDialogRef.current?.close() }} data-testid="query-dialog > keep-editing">Keep editing</Button>
+                <Button secondary={true} onClick={() => { setPendingLeaveQuery(false); leaveQueryDialogRef.current?.close()
+                    const target = pendingStructure.current
+                    pendingStructure.current = undefined
+                    if (target) { setStructure(target) } else { setViewerQuery({ useCustomViewerQuery: false }).catch(console.error) } }} data-testid="query-dialog > keep-draft">Keep draft and go back</Button>
             </div>
         </dialog>
 
@@ -401,7 +418,7 @@ const readTables = async () => {
         useTableStore.setState({ tableList })
         await useTableStore.getState().setViewerQuery({ tableName })
     }
-    render(<App initialTab={initialTab} />, document.body)
+    render(<App initialTab={initialTab} initialStructure={session?.tab === "schema" ? session.tableName : undefined} />, document.body)
 })().catch((err) => {
     console.error(err)
     document.write(err)

@@ -19,6 +19,8 @@ sql-lens.ts
 sql-statements.ts
 sql-statements-test.cjs
 results-panel.ts
+database-explorer.ts
+database-explorer-test.cjs
 results-tabs.ts
 results-tabs-test.cjs
 sql-params.ts

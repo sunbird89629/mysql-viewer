@@ -6,6 +6,7 @@ import { applyEdits, format, parse, ParseError } from "jsonc-parser/lib/esm/main
 import { MySqlClient } from "./mysql-client"
 import type { MySqlConnectionConfig } from "./mysql-client"
 import { openTunnel } from "./ssh-tunnel"
+import { Catalog, registerExplorer } from "./database-explorer"
 import type { Tunnel } from "./ssh-tunnel"
 import { registerQueryEditor } from "./native-query-editor"
 import { registerSqlCompletion } from "./sql-completion"
@@ -62,7 +63,10 @@ export const activate = (context: vscode.ExtensionContext) => {
         tunnel?: Tunnel
         panel?: vscode.WebviewPanel
         listener?: vscode.Disposable
-        landingTab: "history" | "table"
+        landingTab: "history" | "table" | "schema"
+        targetTable?: string
+        generation: number
+        catalog: Catalog
     }
     const sessions = new Map<string, Session>()
     const historyKey = (session: Session) => `queryHistory:${session.key}`
@@ -94,11 +98,12 @@ export const activate = (context: vscode.ExtensionContext) => {
      * Opens (or reveals) the table browser of a session. Closing the panel only closes the view:
      * the connection, the SQL documents and the results panel stay alive until Disconnect.
      */
-    const attachViewer = async (session: Session, tab: Session["landingTab"]) => {
+    const attachViewer = async (session: Session, tab: Session["landingTab"], tableName?: string) => {
         session.landingTab = tab
+        session.targetTable = tableName
         if (session.panel !== undefined) {
             session.panel.reveal()
-            void session.panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab })
+            void session.panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab, tableName })
             return
         }
         const panel = vscode.window.createWebviewPanel("sqlite3-editor.mysql", `${connectionLabel(session.config)} · ${session.config.database}`, vscode.ViewColumn.Active, {
@@ -140,8 +145,12 @@ export const activate = (context: vscode.ExtensionContext) => {
                     openSnapshot(content, [table, row, column].filter(Boolean).join(" · "))
                     res.send(packr.pack(null))
                     break
+                } case "/viewerReady": {
+                    void panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: session.landingTab, tableName: session.targetTable })
+                    res.send(packr.pack(null))
+                    break
                 } case "/session": {
-                    res.send(packr.pack({ database: session.config.database, tab: session.landingTab }))
+                    res.send(packr.pack({ database: session.config.database, tab: session.landingTab, tableName: session.targetTable }))
                     break
                 } case "/readQueryHistory": {
                     void historyWrites.then(() => res.send(packr.pack(readHistory(session))))
@@ -201,6 +210,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         const session = sessions.get(key)
         if (session === undefined) { return }
         sessions.delete(key)
+        publishExplorer()
         session.listener?.dispose()
         queryEditor.removeConnection(key, session.client)
         queryEditor.disposeResults(key)
@@ -208,6 +218,52 @@ export const activate = (context: vscode.ExtensionContext) => {
         await session.client.close()
         await session.tunnel?.close()
     }
+
+    const pending = new Map<string, Promise<Session>>()
+    let generation = 0
+    const makeCatalog = (client: MySqlClient) => new Catalog((sql, params) => client.query(sql, params))
+    const startSession = async (config: MySqlConnectionConfig): Promise<Session> => {
+        const key = sessionKey(config)
+        const tunnel = config.ssh && await openTunnel(config.ssh, { host: config.host, port: config.port ?? 3306 })
+        try {
+            const client = await MySqlClient.connect(config, tunnel && { host: "127.0.0.1", port: tunnel.localPort })
+            const session: Session = { key, client, config, tunnel, landingTab: "history", generation: ++generation, catalog: makeCatalog(client) }
+            sessions.set(key, session)
+            queryEditor.addConnection(key, client)
+            publishExplorer()
+            return session
+        } catch (err) { await tunnel?.close(); throw err }
+    }
+    const ensureSession = (config: MySqlConnectionConfig) => {
+        const key = sessionKey(config)
+        const existing = sessions.get(key)
+        if (existing) { return Promise.resolve(existing) }
+        const inflight = pending.get(key)
+        if (inflight) { return inflight }
+        const promise = startSession(config).finally(() => pending.delete(key))
+        pending.set(key, promise)
+        return promise
+    }
+    const publishExplorer: () => void = registerExplorer(context, {
+        connections: () => {
+            const configs = new Map(readConnections().map(c => [sessionKey(c), c]))
+            for (const [key, session] of sessions) { configs.set(key, session.config) }
+            return [...configs].map(([key, c]) => ({ key, database: c.database, label: typeof c.name === "string" && c.name || c.id,
+                connected: sessions.has(key), generation: sessions.get(key)?.generation ?? 0 }))
+        },
+        catalog: key => sessions.get(key)?.catalog,
+        connect: async key => {
+            const config = readConnections().find(c => sessionKey(c) === key)
+            if (!config) { throw new Error("Connection no longer configured") }
+            await ensureSession(config)
+        },
+        refresh: key => {
+            const session = sessions.get(key)
+            if (session) { session.catalog = makeCatalog(session.client); session.generation = ++generation; publishExplorer() }
+        },
+        disconnect: endSession,
+        open: async (key, table) => { const session = sessions.get(key); if (session) { await attachViewer(session, "schema", table) } },
+    })
 
     const connect = async () => {
         const configs = readConnections()
@@ -223,33 +279,12 @@ export const activate = (context: vscode.ExtensionContext) => {
             config,
         })), { placeHolder: "Connect to MySQL" })
         if (!picked) { return }
-        const key = sessionKey(picked.config)
-
-        let session = sessions.get(key)
-        if (session === undefined) {
-            // A configured tunnel replaces the server address with a local forwarded port.
-            let tunnel: Tunnel | undefined
-            if (picked.config.ssh !== undefined) {
-                try {
-                    tunnel = await openTunnel(picked.config.ssh, { host: picked.config.host, port: picked.config.port ?? 3306 })
-                } catch (err) {
-                    void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err))
-                    return
-                }
-            }
-            let client: MySqlClient
-            try {
-                client = await MySqlClient.connect(picked.config, tunnel === undefined ? undefined : { host: "127.0.0.1", port: tunnel.localPort })
-            } catch (err) {
-                await tunnel?.close()
-                void vscode.window.showErrorMessage(`Could not connect to ${connectionLabel(picked.config)}: ${err instanceof Error ? err.message : String(err)}`)
-                return
-            }
-            session = { key, config: picked.config, client, tunnel, landingTab: "history" }
-            sessions.set(key, session)
-            queryEditor.addConnection(key, client)
+        try {
+            const session = await ensureSession(picked.config)
+            await attachViewer(session, "history")
+        } catch (err) {
+            void vscode.window.showErrorMessage(`Could not connect to ${connectionLabel(picked.config)}: ${err instanceof Error ? err.message : String(err)}`)
         }
-        await attachViewer(session, "history")
     }
 
     /** Reopens the table browser of an open session; the connection outlives its panel. */

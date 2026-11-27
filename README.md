@@ -19,6 +19,18 @@ Every statement the extension sends is checked twice: an allow list on the clien
 session on the server (`SET SESSION TRANSACTION READ ONLY`). `INSERT`, `UPDATE`, `DELETE`, DDL and
 `SET` cannot run.
 
+## Database Explorer
+
+Select **MySQL Viewer** in the Activity Bar to see the configured connections.
+Select **Connect** under a connection to open its database without opening the history page.
+The explorer never connects automatically.
+
+- Expand a table with its arrow to see fields and indexes. This does not read data rows.
+- Select the table name to open its full structure in the editor. The SQL results stay in their current panel.
+- Use **Filter tables** to find a table across open connections. Clear the filter to restore the previous tree.
+- Use **Refresh** after a schema change. Use **Disconnect** to close that session and its SSH tunnel.
+  Hiding the explorer does not close a session.
+
 ## Named parameters
 
 A `-- params:` line directly above a statement declares values for that statement only. A

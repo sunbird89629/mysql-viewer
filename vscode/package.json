@@ -1,7 +1,7 @@
 {
   "name": "vscode-sqlite3-editor",
   "displayName": "MySQL Viewer",
-  "version": "4.0.29",
+  "version": "4.0.30",
   "description": "Browse MySQL databases read-only, like a spreadsheet.",
   "main": "extension.js",
   "publisher": "yy0931",
@@ -15,7 +15,7 @@
   "scripts": {
     "build": "pwsh ./build-dev.ps1 || ./build-dev.sh",
     "vscode:prepublish": "npm run build:prod",
-    "test": "mkdir -p .tmp && npx esbuild mysql-guard.ts --bundle --platform=node --format=cjs --outfile=.tmp/mysql-guard.cjs && npx esbuild mysql-client.ts --bundle --platform=node --format=cjs --external:mysql2 --outfile=.tmp/mysql-client.cjs && npx esbuild sql-completion-core.ts --bundle --platform=node --format=cjs --outfile=.tmp/sql-completion-core.cjs && npx esbuild sql-statements.ts --bundle --platform=node --format=cjs --outfile=.tmp/sql-statements.cjs && npx esbuild results-tabs.ts --bundle --platform=node --format=cjs --outfile=.tmp/results-tabs.cjs && npx esbuild sql-params.ts --bundle --platform=node --format=cjs --outfile=.tmp/sql-params.cjs && npx esbuild ssh-tunnel.ts --bundle --platform=node --format=cjs --outfile=.tmp/ssh-tunnel.cjs && npx esbuild snapshot-store.ts --bundle --platform=node --format=cjs --outfile=.tmp/snapshot-store.cjs && node mysql-guard-test.cjs && node mysql-client-test.cjs && node ssh-tunnel-test.cjs && node snapshot-store-test.cjs && node sql-completion-test.cjs && node sql-statements-test.cjs && node results-tabs-test.cjs && node sql-params-test.cjs && node build-extension.cjs && node lens-run-test.cjs",
+    "test": "mkdir -p .tmp && npx esbuild mysql-guard.ts --bundle --platform=node --format=cjs --outfile=.tmp/mysql-guard.cjs && npx esbuild mysql-client.ts --bundle --platform=node --format=cjs --external:mysql2 --outfile=.tmp/mysql-client.cjs && npx esbuild sql-completion-core.ts --bundle --platform=node --format=cjs --outfile=.tmp/sql-completion-core.cjs && npx esbuild sql-statements.ts --bundle --platform=node --format=cjs --outfile=.tmp/sql-statements.cjs && npx esbuild results-tabs.ts --bundle --platform=node --format=cjs --outfile=.tmp/results-tabs.cjs && npx esbuild sql-params.ts --bundle --platform=node --format=cjs --outfile=.tmp/sql-params.cjs && npx esbuild ssh-tunnel.ts --bundle --platform=node --format=cjs --outfile=.tmp/ssh-tunnel.cjs && npx esbuild snapshot-store.ts --bundle --platform=node --format=cjs --outfile=.tmp/snapshot-store.cjs && npx esbuild database-explorer.ts --bundle --platform=node --format=cjs --external:vscode --outfile=.tmp/database-explorer.cjs && node database-explorer-test.cjs && node mysql-guard-test.cjs && node mysql-client-test.cjs && node ssh-tunnel-test.cjs && node snapshot-store-test.cjs && node sql-completion-test.cjs && node sql-statements-test.cjs && node results-tabs-test.cjs && node sql-params-test.cjs && node build-extension.cjs && node lens-run-test.cjs",
     "build:prod": "pwsh ./build.ps1 || ./build.sh"
   },
   "engines": {
@@ -29,9 +29,28 @@
     "onCommand:sqlite3-editor.disconnectMySql",
     "onCommand:sqlite3-editor.showBrowser",
     "onCommand:sqlite3-editor.copyValue",
+    "onView:sqlite3-editor.databaseExplorer",
     "onLanguage:sql"
   ],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "sqlite3-editor-explorer",
+          "title": "MySQL Viewer",
+          "icon": "media/database.svg"
+        }
+      ]
+    },
+    "views": {
+      "sqlite3-editor-explorer": [
+        {
+          "type": "webview",
+          "id": "sqlite3-editor.databaseExplorer",
+          "name": "Database Explorer"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "sqlite3-editor.connectMySql",
