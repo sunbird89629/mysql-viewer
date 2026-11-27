@@ -1,0 +1,17 @@
+MySQL Viewer
+Copyright (C) 2026 Howard Wang
+
+This project is a derivative work of "vscode-sqlite3-editor" by yy0931,
+https://github.com/yy0931/sqlite3-editor, which is licensed under the GNU
+General Public License version 3.
+
+The original author's copyright notices and the license notices remain in
+force. This repository carries the same license (GPL-3.0-only, see LICENSE).
+
+Modifications: since 2026-11 the code has been changed substantially. The
+extension was reduced to a read-only MySQL browser; the Rust and Python
+back ends were removed; sessions, the SQL editor, named parameters, the
+results panel, query history and the Database Explorer were added or
+rewritten; the repository history starts again at version 0.1.0. Previous
+states of the code are reachable in the branches `legacy-main` and
+`feature/mysql-support` and in the `v4.0.x` tags of this repository.

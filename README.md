@@ -3,6 +3,10 @@
 A read-only MySQL browser for VS Code. It shows a database as pages of records, lets you sort and
 filter them, and runs read-only SQL. Nothing in this extension writes to the database.
 
+This project began as a derivative of [vscode-sqlite3-editor](https://github.com/yy0931/sqlite3-editor)
+by yy0931 and keeps its GPL-3.0 license. See [NOTICE](NOTICE) for the original copyright and for what
+changed.
+
 ## What it does
 
 - Browse the tables and views of one database, 10 records per page. Long text and JSON columns are
