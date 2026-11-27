@@ -378,28 +378,71 @@ dialog {
 .schema-tabs button { padding: 9px 14px; border-bottom: 2px solid transparent; color: var(--vscode-descriptionForeground, #777); }
 .schema-tabs button.active { border-bottom-color: var(--vscode-focusBorder, #12638c); color: var(--vscode-textLink-foreground, #12638c); font-weight: 600; }
 .schema-tabs button:focus-visible, .schema-action:focus-visible { outline: 2px solid var(--vscode-focusBorder, #12638c); outline-offset: 2px; }
-.schema-view { padding: 18px 16px; max-width: 1100px; }
-.schema-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-.schema-heading h2 { padding: 0; margin: 0 0 4px; font-size: 1.3em; font-weight: 600; }
-.schema-heading p { margin: 0; overflow-wrap: anywhere; }
-.schema-heading p span, .schema-caption, .schema-note, .schema-copy-status { color: var(--vscode-descriptionForeground, #777); }
-.schema-card { margin-top: 16px; border: 1px solid var(--td-border-color); border-radius: 5px; background: var(--vscode-editorWidget-background, var(--color-white, #fff)); overflow: hidden; }
-.schema-card-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--td-border-color); }
-.schema-actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
-.schema-action { padding: 4px 8px; border: 1px solid var(--td-border-color-active); border-radius: 3px; background: var(--vscode-button-secondaryBackground, transparent); color: var(--vscode-button-secondaryForeground, inherit); cursor: pointer; }
-.schema-action:hover { background: var(--vscode-button-secondaryHoverBackground, transparent); }
+/* Flat structure page: one title row and one surface, divided by subtle rules. */
+.schema-view { padding: 0; max-width: none; }
+.schema-titlebar { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; padding: 10px 14px; border-bottom: 1px solid var(--td-border-color); }
+.schema-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 0; padding: 0; font-size: 1.05em; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.schema-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.schema-sep, .schema-tail, .schema-back-arrow, .schema-count, .schema-note, .schema-empty, .schema-copy-status { color: var(--vscode-descriptionForeground, #777); }
+.schema-back { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--vscode-textLink-foreground, #12638c); cursor: pointer; font: inherit; }
+.schema-back:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, .15)); }
+.schema-back:focus-visible, .schema-toggle:focus-visible, .schema-action:focus-visible { outline: 2px solid var(--vscode-focusBorder, #12638c); outline-offset: 2px; }
+.schema-section { padding: 8px 14px; }
+.schema-section + .schema-section { border-top: 1px solid var(--td-border-color); }
+.schema-section-head { display: flex; align-items: center; gap: 8px; padding: 4px 0 5px; }
+.schema-section-head h3 { margin: 0; font-size: 1em; font-weight: 600; }
+.schema-count { font-size: .92em; }
+/* Only the column table scrolls sideways; the scroll box itself is a keyboard stop. */
+.schema-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
+.schema-scroll:focus-visible { outline: 2px solid var(--vscode-focusBorder, #12638c); outline-offset: -2px; }
+.schema-table { width: 100%; border-collapse: collapse; }
+.schema-table th { padding: 7px 12px; text-align: left; font-size: .85em; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--vscode-descriptionForeground, #777); border-bottom: 1px solid var(--td-border-color); white-space: nowrap; }
+.schema-table td { padding: 9px 12px; border-bottom: 1px solid var(--td-border-color); vertical-align: top; }
+.schema-table tbody tr:last-child td { border-bottom: 0; }
+.schema-columns { min-width: 640px; }
+.schema-columns th:first-child, .schema-columns td:first-child { width: 3rem; padding-right: 6px; text-align: right; color: var(--vscode-descriptionForeground, #777); }
+.schema-columns th:nth-child(2) { width: 20%; }
+.schema-columns th:nth-child(3) { width: 24%; }
+.schema-columns th:nth-child(4) { width: 9%; }
+.schema-columns th:nth-child(5) { width: 12%; }
+.schema-columns th:nth-child(6) { width: 11%; }
+.schema-columns td:nth-child(2) { font-weight: 500; }
+.schema-columns td:nth-child(3), .schema-columns td:nth-child(4), .schema-columns td:nth-child(5), .schema-columns td:nth-child(7) { white-space: nowrap; }
+.schema-columns td:nth-child(6) { color: var(--vscode-textLink-foreground, #12638c); font-weight: 600; }
+/* Compact index list: names and column lists wrap, so the page itself never grows sideways. */
+.schema-indexes { table-layout: fixed; }
+.schema-indexes th:first-child { width: 34%; }
+.schema-indexes th:nth-child(2) { width: 40%; }
+.schema-indexes td { padding: 6px 12px; font-size: .92em; overflow-wrap: anywhere; }
+.schema-indexes td:first-child { font-weight: 500; }
+.schema-indexes td:last-child, .schema-indexes th:last-child { color: var(--vscode-descriptionForeground, #777); }
+.schema-ddl-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 0; }
+.schema-ddl-open .schema-ddl-head { border-bottom: 1px solid var(--td-border-color); }
+.schema-toggle { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 4px 4px 4px 0; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.schema-toggle:hover .schema-ddl-title { text-decoration: underline; text-underline-offset: 3px; }
+.schema-chev { width: 11px; color: var(--vscode-descriptionForeground, #777); font-size: .85em; line-height: 1; transition: transform .12s ease; }
+.schema-toggle[aria-expanded="true"] .schema-chev { transform: rotate(90deg); }
+.schema-ddl-title { font-size: 1em; font-weight: 600; }
+.schema-actions { margin-left: auto; display: flex; gap: 4px; flex: none; flex-wrap: wrap; }
+.schema-action { min-height: 26px; padding: 3px 8px; border: 0; border-radius: 3px; background: transparent; color: var(--vscode-textLink-foreground, #12638c); cursor: pointer; font: inherit; font-size: .92em; }
+.schema-action:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, .15)); }
+.schema-action[aria-pressed="false"] { color: var(--vscode-descriptionForeground, #777); }
 .schema-action:disabled { opacity: .5; cursor: default; }
-.schema-sql { padding: 12px; max-height: 240px; overflow: auto; user-select: text; font-size: inherit; }
+.schema-sql { margin: 0; padding: 12px 0; max-height: 360px; overflow: auto; font-size: inherit; line-height: 1.7; tab-size: 2; user-select: text; cursor: text; }
 .schema-sql-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
-.schema-sql-nowrap { white-space: pre; }
-.schema-copy-status:not(:empty) { padding: 0 12px 8px; }
-.schema-index { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-bottom: 1px solid var(--td-border-color); }
-.schema-index:last-child { border-bottom: 0; }
-.schema-index-info { flex: 1; min-width: 0; }
-.schema-index-name { font-weight: 600; overflow-wrap: anywhere; }
-.schema-definition { margin-top: 5px; color: var(--vscode-descriptionForeground, #777); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.schema-badge { margin-left: 8px; padding: 2px 5px; border-radius: 3px; background: var(--vscode-badge-background, #ddd); color: var(--vscode-badge-foreground, #333); font-size: .85em; }
-.schema-empty, .schema-note { padding: 10px 12px; }
+.schema-sql-nowrap { white-space: pre; overflow-wrap: normal; }
+.schema-copy-status { font-size: .92em; }
+.schema-copy-status:not(:empty) { padding: 6px 0 0; }
+.schema-empty { padding: 4px 0 8px; }
+.schema-note { padding: 4px 0; }
+.schema-readonly { padding: 10px 14px; border-top: 1px solid var(--td-border-color); }
+@media (max-width: 640px) {
+    .schema-titlebar { padding: 9px 12px; gap: 8px; }
+    .schema-section { padding: 8px 12px; }
+    .schema-columns { min-width: 600px; }
+    .schema-table th, .schema-table td { padding-left: 10px; padding-right: 10px; }
+    .schema-readonly { padding: 10px 12px; }
+}
 .data-pagination {
     display: flex;
     align-items: center;
