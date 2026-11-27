@@ -7,7 +7,7 @@
 
 ### Requirement: 配置 MySQL 连接
 
-扩展 SHALL 从设置 `sqlite3-editor.mysqlConnections` 读取连接列表。每个连接 SHALL 提供 `id`、`name`、`host`、`port`、`user`、`password`、`database`。缺少 `id`、`host` 或 `database` 的条目 SHALL 被视为无效并在连接选择器中省略。修改设置后 SHALL 不需重启扩展即生效。
+扩展 SHALL 从设置 `sqlite3-editor.mysqlConnections` 读取连接列表。每个连接 SHALL 提供 `id`、`name`、`host`、`port`、`user`、`password`、`database`，并 MAY 提供 `ssh`。缺少 `id`、`host` 或 `database` 的条目 SHALL 被视为无效并在连接选择器中省略；提供了 `ssh` 但不是含非空 `host` 的对象时，该条目 SHALL 同样被省略。修改设置后 SHALL 不需重启扩展即生效。
 
 #### Scenario: 列出配置的连接
 - **WHEN** 用户执行连接命令，设置中有两个有效条目
@@ -16,6 +16,10 @@
 #### Scenario: 条目无效
 - **WHEN** 设置中某条目缺少 `host`
 - **THEN** 该条目不出现在选择器中，其他条目仍可使用
+
+#### Scenario: 隧道字段无效
+- **WHEN** 某条目的 `ssh` 为 `{}` 或缺少 `host`
+- **THEN** 该条目不出现在选择器中，扩展 SHALL NOT 退化为直连该条目
 
 #### Scenario: 修改设置后立即生效
 - **WHEN** 用户新增一个连接并保存设置，随后再次执行连接命令
@@ -153,27 +157,56 @@ MySQL 会话 SHALL 拒绝数据修改与结构修改语句（`INSERT`、`UPDATE`
 
 ### Requirement: SQL 文档中的命名参数
 
-SQL 文档 SHALL 支持用紧邻语句上方的 `-- params:` 行声明命名参数，并把语句中的 `:name` 绑定为 MySQL 的位置参数；SHALL NOT 把 `:name` 原样发送到服务器。注释与字符串字面量里的 `:name` SHALL NOT 被替换。占位符缺值、声明了未使用的参数、或存在 `:name` 却没有 `-- params:` 行时，系统 SHALL 在发送前报错。`Run` 操作 SHALL 标明该语句的参数个数。
+SQL 文档 SHALL 支持两层命名参数声明：`-- global params:` 声明整个文档的取值，`-- params:` 声明紧邻其下那条语句的取值，两者使用同一套取值语法。语句自己的取值 SHALL 覆盖同名全局取值。合并后的取值 SHALL 把语句中的 `:name` 绑定为 MySQL 的位置参数，SHALL NOT 原样发送。注释与字符串字面量里的 `:name` SHALL NOT 被替换。缺值、非法取值、同一名字重复声明、以及语句自己的 `-- params:` 声明了却未被该语句使用，都 SHALL 在发送前报错并指出位置；全局取值未被某条语句使用 SHALL NOT 报错。`Run` 操作 SHALL 标明该语句绑定的占位符个数。
+
 
 #### Scenario: 绑定命名参数
 - **WHEN** 语句上方有 `-- params: run_id = 'run_9d18'`，语句为 `SELECT * FROM runs WHERE id = :run_id`
 - **THEN** 实际执行的是 `SELECT * FROM runs WHERE id = ?`，值 `run_9d18` 作为参数绑定，不再出现语法错误
 
+#### Scenario: 一个全局值供多条语句使用
+- **WHEN** 文档里有 `-- global params: chat_id = 'chat-42'`，下面两条语句都用 `:chat_id`
+- **THEN** 两条语句都绑定 `chat-42`，无需各自的 `-- params:` 行
+
+#### Scenario: 全局值写在任意位置
+- **WHEN** `-- global params:` 写在文档最后一行，前面的语句使用其中的名字
+- **THEN** 那些语句照常绑定取值，不报缺值
+
+#### Scenario: 语句块覆盖全局值
+- **WHEN** 全局声明 `limit = 10`，某条语句上方声明 `-- params: limit = 5`
+- **THEN** 该语句按 5 执行，其它语句仍按 10 执行
+
+#### Scenario: 全局值未被使用
+- **WHEN** 全局声明 `chat_id`，某条语句只使用 `:limit`
+- **THEN** 该语句正常执行，不因未使用 `chat_id` 报错
+
+#### Scenario: 重复声明
+- **WHEN** 两行 `-- global params:` 都声明 `chat_id`
+- **THEN** 报错并指出后一行的行号与前一行的位置，不发送任何语句
+
+#### Scenario: 全局行语法错误
+- **WHEN** 某行写成 `-- global params: chat_id = bare`
+- **THEN** 报错并指出该行行号
+
 #### Scenario: 重复占位符
 - **WHEN** 同一 `:name` 在语句中出现两次
 - **THEN** 两次都替换为 `?`，该值按位置绑定两次
 
-#### Scenario: 缺值
-- **WHEN** 语句使用 `:cid`，但 `-- params:` 行没有 `cid`
-- **THEN** 提示缺少取值，不发送语句
-
 #### Scenario: 没有 params 行
-- **WHEN** 语句含有 `:name` 且上方没有 `-- params:` 行
-- **THEN** 提示先补 `-- params:` 行，不发送语句
+- **WHEN** 语句含 `:name` 且上方没有 `-- params:` 行
+- **THEN** 取 `-- global params:` 里的同名取值执行；两者都没有时提示缺值，不发送语句
+
+#### Scenario: 缺值
+- **WHEN** 语句使用 `:cid`，`-- params:` 与 `-- global params:` 都没有 `cid`
+- **THEN** 提示缺少 `:cid` 的取值，不发送语句
 
 #### Scenario: 参数个数
-- **WHEN** 语句声明了两个参数
+- **WHEN** 语句实际绑定两个占位符，其中一个是全局取值
 - **THEN** 该语句上方的 `Run` 操作显示 `(2 params)`
+
+#### Scenario: 历史条目可独立运行
+- **WHEN** 一条使用全局取值的语句进入查询历史，用户从历史重新打开它
+- **THEN** 该文档带有 `-- global params:` 行与其取值，可以直接运行
 
 ### Requirement: 会话与面板分离
 
@@ -210,3 +243,39 @@ MySQL 会话 SHALL 提示该会话不支持 SQL 补全、code lens、语法诊�
 #### Scenario: 首次连接的主机
 - **WHEN** 目标主机不在 `known_hosts` 中
 - **THEN** 隧道以非零状态退出，连接失败并显示原因，不连接到错误的地址
+
+### Requirement: 建立 SSH 隧道
+
+条目提供 `ssh` 时，扩展 SHALL 在建立数据库连接之前启动本地转发 `ssh -N -L 127.0.0.1:<本地端口>:<host>:<port> <ssh.host>`，并 SHALL 等本地端口可连之后才连接数据库。本地端口 SHALL 由操作系统分配，SHALL NOT 要求用户配置。`ssh.host` SHALL 作为 `~/.ssh/config` 的 `Host` 别名或 `user@host` 传给 `ssh`，扩展 SHALL NOT 在设置中要求 SSH 私钥、口令或跳板机配置。`ssh.port` 存在时 SHALL 作为 SSH 端口传入。设置 `ssh` 后，`host` 与 `port` SHALL 表示从 SSH 服务器看到的数据库地址。
+
+#### Scenario: 隧道连接成功
+- **WHEN** 条目配置 `host` 为内网地址并设置 `ssh.host`，且该 SSH 主机可登录
+- **THEN** 扩展启动转发、连上数据库并打开会话，面板标题仍显示配置里的 `host` 与 `database`，不显示 `127.0.0.1`
+
+#### Scenario: 选择器标注隧道
+- **WHEN** 设置中某个条目提供 `ssh`
+- **THEN** 连接选择器在该条目的描述中标出它经过的 SSH 主机
+
+#### Scenario: 未设置 ssh 的连接不受影响
+- **WHEN** 条目没有 `ssh`
+- **THEN** 扩展按配置的 `host` 与 `port` 直连，不启动任何进程
+
+### Requirement: 隧道的生命周期与失败上报
+
+转发进程 SHALL 由扩展独占，SHALL NOT 把转发交给已有的 SSH 连接复用进程。会话结束（`Disconnect`、关闭窗口）或建立数据库连接失败时，扩展 SHALL 结束转发进程并释放本地端口。本地端口在 15 秒内未就绪、`ssh` 以非零状态退出或收到信号、或 `ssh` 命令无法启动时，扩展 SHALL 报错并在错误信息中包含 `ssh` 的 stderr，SHALL NOT 只报连接被拒绝。
+
+#### Scenario: 认证失败
+- **WHEN** SSH 因 `Permission denied (publickey)` 退出
+- **THEN** 扩展显示包含该 `ssh` 输出的错误，不建立数据库连接，不残留转发进程
+
+#### Scenario: 转发未就绪
+- **WHEN** `ssh` 在 15 秒内没有让本地端口可连，也没有退出
+- **THEN** 扩展结束该进程并报错说明转发未就绪
+
+#### Scenario: 断开释放隧道
+- **WHEN** 用户对经过隧道的会话执行 `Disconnect`
+- **THEN** 数据库连接与转发进程一并结束，本地端口不再监听
+
+#### Scenario: 会话重连复用隧道
+- **WHEN** 服务器断开连接后用户在 SQL 文档中再次执行语句
+- **THEN** 重连仍通过同一个本地转发端口，不新起第二个 `ssh` 进程
