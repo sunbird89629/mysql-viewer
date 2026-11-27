@@ -31,15 +31,15 @@ code, and `--` only starts a comment after a space.
 
 ## Database Explorer
 
-Select **MySQL Viewer** in the Activity Bar to see the configured connections.
-Select **Connect** under a connection to open its database without opening the history page.
-The explorer never connects automatically.
+Select **MySQL Viewer** in the Activity Bar. Select a connection at the top of the explorer.
+If the connection is offline, select **Connect** to open its database.
 
-- Expand a table with its arrow to see fields and indexes. This does not read data rows.
-- Select the table name to open its full structure in the editor. The SQL results stay in their current panel.
-- Use **Filter tables** to find a table across open connections. Clear the filter to restore the previous tree.
-- Use **Refresh** after a schema change. Use **Disconnect** to close that session and its SSH tunnel.
-  Hiding the explorer does not close a session.
+- Use **Filter tables** to find a table or view in the selected database.
+- Select a table or view to open its structure in the editor. The structure shows fields and indexes.
+- Use **Refresh** to update the list after a schema change.
+- Use **Disconnect** to close the selected session and its SSH tunnel.
+
+Sessions stay open when you select a different connection or hide the explorer.
 
 ## Named parameters
 
