@@ -21,9 +21,9 @@ const request = <T,>(action: ExplorerAction, c?: ExplorerConnection, table?: str
 
 type Tree = { local: Local, toggle(id: string, value: boolean): void, select(id: string): void }
 function Branch({ label, title, open, toggle, action, selected, children }: { label: string, title?: string, open: boolean, toggle(): void, action?: () => void, selected?: boolean, children?: ComponentChildren }) {
-    return <div><div class={'branch' + (selected ? ' selected' : '')}>
+    return <div role="treeitem" aria-expanded={open} aria-selected={!!selected}><div class={'branch' + (selected ? ' selected' : '')}>
         {action ? <><button aria-label={`${open ? 'Collapse' : 'Expand'} ${label}`} aria-expanded={open} onClick={toggle}>{open ? '▾' : '▸'}</button><button class="name" title={label} onClick={action}>{label}</button></> : <button class="name" aria-expanded={open} onClick={toggle}>{open ? '▾' : '▸'} {label}</button>}
-        {title && <small>{title}</small>}</div>{open && <div class="children">{children}</div>}</div>
+        {title && <small>{title}</small>}</div>{open && <div class="children" role="group">{children}</div>}</div>
 }
 function Load<T>({ read, children }: { read(): Promise<T>, children(value: T): ComponentChildren }) {
     const [attempt, retry] = useState(0), [value, set] = useState<T>(), [error, fail] = useState('')
@@ -66,7 +66,7 @@ function App() {
     }, [])
     const tree: Tree = { local, toggle: (id, value) => setLocal(l => ({ ...l, expanded: { ...l.expanded, [id]: value } })), select: id => setLocal(l => ({ ...l, selected: id })) }
     return <main><input type="search" aria-label="Filter tables" placeholder="Filter tables…" value={local.filter} onInput={e => { const filter = e.currentTarget.value; setLocal(l => ({ ...l, filter })) }}/><h2>Connections</h2>
-        {error && <div role="alert">{error}</div>}{!items ? <small>Loading connections…</small> : !items.length ? <><p>No configured connections.</p><button onClick={() => request('settings').catch(e => fail(e.message))}>Open settings</button></> : items.map(c => <Connection key={path(c.key, String(c.generation))} c={c} tree={tree}/>)}
+        {error && <div role="alert">{error}</div>}{!items ? <small>Loading connections…</small> : !items.length ? <><p>No configured connections.</p><button onClick={() => request('settings').catch(e => fail(e.message))}>Open settings</button></> : <div role="tree" aria-label="Connections and tables">{items.map(c => <Connection key={path(c.key, String(c.generation))} c={c} tree={tree}/>)}</div>}
     </main>
 }
 render(<App/>, document.body)

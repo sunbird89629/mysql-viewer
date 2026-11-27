@@ -1,10 +1,9 @@
 import mysql from "mysql2/promise"
-import { Packr, Unpackr } from "msgpackr"
 import { assertReadOnly } from "./mysql-guard"
 import type { SshTunnelConfig } from "./ssh-tunnel"
-
-const packr = new Packr({ useRecords: false, preserveNumericTypes: true })
-const unpackr = new Unpackr({ largeBigIntToFloat: false, int64AsNumber: false, mapsAsObjects: true, useRecords: true, preserveNumericTypes: true })
+import { packr, unpackr } from "../shared/msgpack"
+import { RESULT_ROW_LIMIT } from "../shared/results-tabs"
+import { withRowLimit } from "../shared/sql-limit"
 
 export type MySqlConnectionConfig = {
     id: string
@@ -18,7 +17,12 @@ export type MySqlConnectionConfig = {
     ssh?: SshTunnelConfig
 }
 
-export type QueryResult = { columns?: string[], records?: Record<string, unknown>[] }
+export type QueryResult = {
+    columns?: string[]
+    records?: Record<string, unknown>[]
+    /** True when the statement had no LIMIT and the read stopped at the row cap. */
+    limited?: boolean
+}
 
 /** Where the driver connects. A tunnel replaces the configured host and port with a local one. */
 export type MySqlEndpoint = { host: string, port: number }
@@ -75,6 +79,7 @@ export class MySqlClient {
     readonly #config: MySqlConnectionConfig | undefined
     readonly #endpoint: MySqlEndpoint | undefined
     #closed = false
+    #reconnecting: Promise<void> | undefined
     #queue: { run: () => void, key?: string, reject?: (err: Error) => void }[] = []
 
     private constructor(conn: Queryable, label: string, config?: MySqlConnectionConfig, endpoint?: MySqlEndpoint) {
@@ -100,8 +105,17 @@ export class MySqlClient {
         return new MySqlClient(conn, DISPLAY_NAME(config), config, endpoint)
     }
 
-    /** Reopens the connection after the server closed it, so the next request recovers. */
+    /**
+     * Reopens the connection after the server closed it, so the next request recovers. One attempt
+     * at a time: two concurrent ones would each open a connection and then close the other's.
+     */
     async #reconnect(): Promise<void> {
+        if (!this.#config) { throw new Error("The connection was lost; reopen the session.") }
+        this.#reconnecting ??= this.#replace().finally(() => { this.#reconnecting = undefined })
+        await this.#reconnecting
+    }
+
+    async #replace(): Promise<void> {
         if (!this.#config) { throw new Error("The connection was lost; reopen the session.") }
         const conn = await mysql.createConnection(connectionOptions(this.#config, this.#endpoint))
         await conn.query("SET SESSION TRANSACTION READ ONLY").catch(() => undefined)
@@ -112,18 +126,22 @@ export class MySqlClient {
 
     async query(sql: string, params: unknown[]): Promise<QueryResult> {
         assertReadOnly(sql)
+        // Every read goes through here, so this is the one place that bounds how much the host
+        // holds: the driver buffers the whole result before anything can be displayed.
+        const planned = withRowLimit(sql, RESULT_ROW_LIMIT + 1)
+        const limited = planned !== sql
         let rows: unknown
         let fields: unknown
         try {
-            [rows, fields] = await this.#conn.query(sql, params)
+            [rows, fields] = await this.#conn.query(planned, params)
         } catch (err) {
             if (!isConnectionLost(err)) { throw err }
             await this.#reconnect()
             throw new Error(`The connection was lost (${(err as Error).message}). The next request reconnects.`)
         }
-        if (!Array.isArray(rows) || !Array.isArray(fields)) { return {} }
+        if (!Array.isArray(rows) || !Array.isArray(fields)) { return limited ? { limited } : {} }
         const columns = (fields as { name: string }[]).map((field) => field.name)
-        return { columns, records: rows as Record<string, unknown>[] }
+        return { columns, records: rows as Record<string, unknown>[], ...(limited ? { limited } : {}) }
     }
 
     /** Entry point used by the webview op switch. Body is msgpack `{ query, params, mode }`. */
@@ -166,6 +184,9 @@ export class MySqlClient {
 
     async close(): Promise<void> {
         this.#closed = true
+        // Everything that never started is answered here; the request at the head of the queue is
+        // already running and cannot be cancelled, so it settles on its own.
+        for (const queued of this.#queue.slice(1)) { queued.reject?.(new Error("Database connection closed")) }
         this.#queue = []
         try {
             await this.#conn.end()

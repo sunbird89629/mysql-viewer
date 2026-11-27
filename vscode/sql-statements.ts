@@ -1,92 +1,42 @@
 /**
  * Splits a SQL document into statements with their starting line, so the editor can offer one
- * "Run" link per statement. Comments and literals are skipped, so a `;` inside them does not split.
+ * "Run" link per statement. A `;` inside a comment, a literal or a `/*! ... *\/` block does not split.
  */
+
+import { spans } from "../shared/sql-lexer"
 
 export type Statement = { sql: string, line: number }
 
 export const splitStatements = (text: string): Statement[] => {
+    const all = spans(text)
+    const boundaries: number[] = []
+    for (const span of all) {
+        // A versioned comment is part of the statement, so a `;` inside it is not a boundary.
+        if (span.kind !== "code") { continue }
+        for (let index = span.from; index < span.to; index += 1) {
+            if (text[index] === ";") { boundaries.push(index) }
+        }
+    }
+    const lineOf = (offset: number) => (text.slice(0, offset).match(/\n/g) ?? []).length
     const statements: Statement[] = []
-    let start = 0
-    let line = 0
-    let startLine = 0
-    let index = 0
-
-    /** Skips leading whitespace and comments so the reported line is where the statement starts. */
-    const firstContent = (from: number, to: number) => {
-        let index = from
-        while (index < to) {
-            const character = text[index]!
-            if (/\s/.test(character)) { index += 1; continue }
-            if (character === "-" && text[index + 1] === "-" || character === "#") {
-                const end = text.indexOf("\n", index)
-                index = end === -1 || end > to ? to : end + 1
-                continue
-            }
-            if (character === "/" && text[index + 1] === "*") {
-                const end = text.indexOf("*/", index + 2)
-                index = end === -1 ? to : end + 2
-                continue
-            }
-            break
+    let from = 0
+    for (const to of [...boundaries, text.length]) {
+        // A comment above a statement belongs to the one before the `;`, not to the statement text,
+        // so the statement starts at the first span that carries something other than a comment or
+        // whitespace. Blank lines between two comments are code spans too, which is why the content
+        // of the span is checked and not only its kind.
+        const first = all.find((span) => {
+            if (span.kind === "comment" || span.to <= from || span.from >= to) { return false }
+            const content = text.slice(Math.max(from, span.from), Math.min(to, span.to))
+            return span.kind !== "code" || content.trim() !== ""
+        })
+        if (first !== undefined) {
+            const start = Math.max(from, first.from)
+            const slice = text.slice(start, to)
+            const sql = slice.trim()
+            if (sql !== "") { statements.push({ sql, line: lineOf(start + (slice.length - slice.trimStart().length)) }) }
         }
-        return index
+        from = to + 1
     }
-    const flush = (end: number) => {
-        const content = firstContent(start, end)
-        const sql = text.slice(content, end).trim()
-        if (sql === "") { return }
-        const line = startLine + (text.slice(start, content).match(/\n/g) ?? []).length
-        statements.push({ sql, line })
-    }
-
-    while (index < text.length) {
-        const character = text[index]!
-        const next = text[index + 1]
-        if (character === "\n") { line += 1; index += 1; continue }
-        if (character === "-" && next === "-" || character === "#") {
-            const end = text.indexOf("\n", index)
-            index = end === -1 ? text.length : end
-            continue
-        }
-        if (character === "/" && next === "*") {
-            // A versioned comment (`/*!50000 ... */`) is executable, so it stays part of the statement.
-            const end = text.indexOf("*/", index + 2)
-            const stop = end === -1 ? text.length : end + 2
-            line += (text.slice(index, stop).match(/\n/g) ?? []).length
-            index = stop
-            continue
-        }
-        if (character === "'" || character === '"' || character === "`") {
-            const quote = character
-            index += 1
-            while (index < text.length) {
-                const current = text[index]!
-                if (current === "\\" && quote !== "`") { index += 2; continue }
-                if (current === "\n") { line += 1; index += 1; continue }
-                if (current === quote) {
-                    if (text[index + 1] === quote) { index += 2; continue }
-                    index += 1
-                    break
-                }
-                index += 1
-            }
-            continue
-        }
-        if (character === ";") {
-            flush(index)
-            index += 1
-            // Everything up to the first non-space on the next line starts the next statement.
-            while (index < text.length && /\s/.test(text[index]!)) {
-                if (text[index] === "\n") { line += 1 }
-                index += 1
-            }
-            start = index
-            startLine = line
-            continue
-        }
-        index += 1
-    }
-    flush(text.length)
     return statements
 }

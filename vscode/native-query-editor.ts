@@ -3,13 +3,11 @@ import type { MySqlClient } from "./mysql-client"
 import { registerSqlLens, sessionOf } from "./sql-lens"
 import { createResultsController } from "./results-panel"
 import type { RerunPlan } from "./results-panel"
-import { statementSummary } from "./results-tabs"
-import { globalParamsOf, literalOf, paramsBlockAt, parseParams, placeholderNames, prepareParams, stripComments } from "./sql-params"
+import { RESULT_CELL_LIMIT, RESULT_ROW_LIMIT, statementSummary, shortenCell } from "../shared/results-tabs"
+import { globalParamsOf, literalOf, paramsBlockAt, parseParams, placeholderNames, prepareParams } from "./sql-params"
 import type { BindResult, ParamValue } from "./sql-params"
 import { splitStatements } from "./sql-statements"
-import type { ResultTabData } from "./results-tabs"
-
-const RESULT_ROW_LIMIT = 500
+import type { ResultTabData } from "../shared/results-tabs"
 
 /** A query document is associated only with a session the user has explicitly opened. */
 export function registerQueryEditor(context: vscode.ExtensionContext, options: {
@@ -26,7 +24,7 @@ export function registerQueryEditor(context: vscode.ExtensionContext, options: {
     })
     const log = (message: string) => output.appendLine(`[${new Date().toISOString()}] ${message}`)
 
-    const results = createResultsController(context, {
+    const results = createResultsController({
         extensionUri: context.extensionUri,
         openSnapshot: options.openSnapshot,
         rerun: (session, plan) => executeStatement(session, plan, false),
@@ -49,7 +47,9 @@ export function registerQueryEditor(context: vscode.ExtensionContext, options: {
      * instead of being sent to the server.
      */
     const prepare = (sql: string, block: string | null, globals: ReadonlyMap<string, ParamValue>): BindResult => {
-        log(`prepare: block=${block === null ? "none" : JSON.stringify(block).slice(0, 200)} globals=${globals.size} sql=${JSON.stringify(sql).slice(0, 200)}`)
+        // The block holds the values themselves, and an output channel is easy to paste into a
+        // bug report: its size is what a failed run needs, not its contents.
+        log(`prepare: block=${block === null ? "none" : `${block.length} chars`} globals=${globals.size} sql=${JSON.stringify(sql).slice(0, 200)}`)
         return prepareParams(sql, block, globals)
     }
 
@@ -88,6 +88,10 @@ export function registerQueryEditor(context: vscode.ExtensionContext, options: {
                 { location: vscode.ProgressLocation.Notification, title: `Running ${summary}…` },
                 () => client.query(sql, params),
             )
+            // The client caps a statement that has no LIMIT of its own; the panel says so rather
+            // than presenting a lower bound as the row count.
+            const rowLimited = result.limited === true
+            if (rowLimited) { log(`execute: the row cap applied after ${result.records?.length ?? 0} rows`) }
             log(`execute: rows=${result.records?.length ?? 0} columns=${result.columns?.length ?? 0} after ${Date.now() - started} ms`)
             if (!result.columns || !result.records) {
                 if (tabId !== undefined) { results.close(db, tabId) }
@@ -95,13 +99,22 @@ export function registerQueryEditor(context: vscode.ExtensionContext, options: {
                 return undefined
             }
             const columns = result.columns
+            let shortened = false
+            const rows = result.records.slice(0, RESULT_ROW_LIMIT).map((record) => columns.map((column) => {
+                const cell = shortenCell(display(record[column]))
+                if (cell.shortened) { shortened = true }
+                return cell.text
+            }))
+            if (shortened) { log(`execute: cut a cell at ${RESULT_CELL_LIMIT} characters`) }
             const data: ResultTabData = {
                 sql: executedSql,
                 summary: statementSummary(executedSql),
                 columns,
-                rows: result.records.slice(0, RESULT_ROW_LIMIT).map((record) => columns.map((column) => display(record[column]))),
+                rows,
                 total: result.records.length,
                 durationMs: Date.now() - started,
+                shortened: shortened || undefined,
+                rowLimited: rowLimited || undefined,
             }
             if (clients.get(db) === client) {
                 options.onExecuted?.(db, { sql: source, executedAt: Date.now(), durationMs: data.durationMs, rows: data.total })

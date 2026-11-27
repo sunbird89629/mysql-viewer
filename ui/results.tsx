@@ -1,7 +1,7 @@
 import { render } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
-import { resultFragment } from "../vscode/results-tabs"
-import type { ResultTab } from "../vscode/results-tabs"
+import { RESULT_CELL_LIMIT, resultFragment } from "../shared/results-tabs"
+import type { ResultTab } from "../shared/results-tabs"
 
 /**
  * The results panel of one MySQL session: results stack downwards, newest last, at most five. Only
@@ -15,6 +15,31 @@ const vscode = (window as Window & { acquireVsCodeApi?: () => VsCodeApi }).acqui
 const post = (message: unknown) => vscode?.postMessage(message)
 
 const display = (value: string) => value === "" ? "\u00a0" : value
+
+/**
+ * What a cell draws. The grid keeps at most 8,192 characters per cell, and drawing all of them for
+ * every row of a wide result is what makes a panel slow, so the text itself is cut at 512. The
+ * marker only claims a cut when the host really cut the value.
+ */
+const CELL_PREVIEW = 512
+const previewOf = (value: string): { text: string, more: string } => {
+    if (value.length <= CELL_PREVIEW) { return { text: display(value), more: "" } }
+    return {
+        text: value.slice(0, CELL_PREVIEW),
+        more: value.length >= RESULT_CELL_LIMIT ? `… cut at ${RESULT_CELL_LIMIT} characters` : "…",
+    }
+}
+
+/**
+ * What the result is missing, in the words the user needs. A capped run and a cut cell are both
+ * deliberate: saying so is the difference between a bug report and an understood limit.
+ */
+const notesOf = (tab: ResultTab): string => [
+    tab.rowLimited
+        ? `The statement has no LIMIT, so the run stopped after ${tab.rows.length} rows.`
+        : tab.total > tab.rows.length ? `Showing the first ${tab.rows.length} of ${tab.total} rows.` : "",
+    tab.shortened ? `A value longer than ${RESULT_CELL_LIMIT} characters was cut; read it with SUBSTRING() or in the table browser.` : "",
+].filter((note) => note !== "").join(" ")
 
 const App = () => {
     const [tabs, setTabs] = useState<ResultTab[]>([])
@@ -245,30 +270,38 @@ const App = () => {
                     </div>
                     : <div class="body" tabIndex={0} onKeyDown={(event) => { if (event.key === "Escape") { setSelected(null) } }}>
                     <table>
-                        <thead><tr>{visibleColumns.map(({ name }) => <th>{name}</th>)}</tr></thead>
+                        <thead><tr>{visibleColumns.map(({ name }) => <th scope="col">{name}</th>)}</tr></thead>
                         <tbody>{tab.rows.map((row, rowIndex) => <tr>{visibleColumns.map(({ index }) => {
                             const value = row[index] ?? ""
                             const numeric = /^-?\d+(\.\d+)?$/.test(value)
-                            const truncated = value.length >= 512
-                            // Every cell can be opened; the truncated ones are also openable with one click.
+                            // The host cuts a cell at RESULT_CELL_LIMIT: such a value cannot be opened "whole".
+                            const truncated = value.length >= RESULT_CELL_LIMIT
+                            const preview = previewOf(value)
                             const openable = value !== "NULL" && value !== ""
                             const open = () => post({ command: "openValue", id: tab.id, column: index, value })
                             const isSelected = selected?.tabId === tab.id && selected.row === rowIndex && selected.column === index
                             return <td
                                 class={(openable ? "cell " : "") + (truncated ? "truncated" : numeric ? "number" : "value") + (isSelected ? " selected" : "")}
                                 data-selected={isSelected ? "true" : undefined}
+                                // The grid has no per-cell focus, so the keyboard follows the selection:
+                                // the selected cell is the only tab stop, and Enter opens it.
+                                tabIndex={isSelected ? 0 : -1}
                                 onClick={() => setSelected({ tabId: tab.id, row: rowIndex, column: index })}
                                 onDblClick={openable ? open : undefined}
-                                title={openable ? "Double-click to open the full value in an editor tab" : undefined}>
-                                {truncated ? <>{value.slice(0, 512)}<span class="more">… double-click for the full value</span></> : display(value)}
+                                onKeyDown={(event) => {
+                                    if (event.key === "Escape") { setSelected(null); return }
+                                    if ((event.key === "Enter" || event.key === "F2") && openable) { event.preventDefault(); open() }
+                                }}
+                                title={openable ? (truncated ? "Double-click to open the value as far as it was read" : "Double-click to open the full value in an editor tab") : undefined}>
+                                {preview.more === "" ? preview.text : <>{preview.text}<span class="more">{preview.more}</span></>}
                             </td>
                         })}</tr>)}</tbody>
                     </table>
                 </div>}
-                <div class="foot">
+                <div class="foot" data-testid="result-foot">
                     {tab.running
                         ? "The statement is still running; this block fills when it returns."
-                        : <>{tab.total > tab.rows.length ? `Showing the first ${tab.rows.length} of ${tab.total} rows. ` : ""}Click a cell to select it, double-click to open its value in an editor tab, and copy it with ⌘C or Ctrl+C (Esc clears the selection).</>}
+                        : <>{notesOf(tab)} Click a cell to select it, double-click to open its value in an editor tab, and copy it with ⌘C or Ctrl+C (Esc clears the selection).</>}
                 </div>
             </div>}
         </section>

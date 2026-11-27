@@ -27,7 +27,34 @@ const request = (client, body, key) => new Promise((resolve, reject) => {
         const result = await request(client, { query: "SELECT id, name FROM t", params: [], mode: "r" })
         assert.deepStrictEqual(result.columns, ["id", "name"])
         assert.deepStrictEqual(result.records, [{ id: 1n, name: "a" }])
-        assert.deepStrictEqual(calls, [{ sql: "SELECT id, name FROM t", params: [] }])
+        // A read without its own LIMIT is capped, so the host never buffers an unbounded result.
+        assert.deepStrictEqual(calls, [{ sql: "SELECT id, name FROM t\nLIMIT 501", params: [] }])
+        assert.strictEqual(result.limited, true)
+    }
+
+    // A statement that says how many rows it wants is left as the user wrote it.
+    {
+        const { connection, calls } = stub([{ id: 1n }], [{ name: "id" }])
+        const client = MySqlClient.forConnection(connection)
+        const result = await request(client, { query: "SELECT id FROM t LIMIT 5", params: [], mode: "r" })
+        assert.deepStrictEqual(calls.map((call) => call.sql), ["SELECT id FROM t LIMIT 5"])
+        assert.strictEqual(result.limited, undefined)
+        // A LIMIT inside a subquery does not count as the statement's own.
+        await request(client, { query: "SELECT * FROM (SELECT 1 LIMIT 1) x", params: [], mode: "r" })
+        assert.strictEqual(calls[1].sql, "SELECT * FROM (SELECT 1 LIMIT 1) x\nLIMIT 501")
+        // Only row queries are capped; SHOW and DESCRIBE take no LIMIT.
+        await request(client, { query: "SHOW TABLES", params: [], mode: "r" })
+        assert.strictEqual(calls[2].sql, "SHOW TABLES")
+        await request(client, { query: "WITH x AS (SELECT 1) SELECT * FROM x", params: [], mode: "r" })
+        assert.strictEqual(calls[3].sql, "WITH x AS (SELECT 1) SELECT * FROM x\nLIMIT 501")
+    }
+
+    // A statement that ends in a comment keeps the cap out of the comment.
+    {
+        const { connection, calls } = stub([], [])
+        const client = MySqlClient.forConnection(connection)
+        await request(client, { query: "SELECT 1 -- why", params: [], mode: "r" })
+        assert.strictEqual(calls[0].sql, "SELECT 1 -- why\nLIMIT 501")
     }
 
     // Writes never reach the driver, whatever the request claims.
@@ -67,12 +94,12 @@ const request = (client, body, key) => new Promise((resolve, reject) => {
         await assert.rejects(() => second, /superseded/)
         const running = resolvers.shift()
         running.resolve([[{ n: running.sql }], [{ name: "n" }]])
-        assert.deepStrictEqual((await first).records, [{ n: "SELECT 1" }])
+        assert.deepStrictEqual((await first).records, [{ n: "SELECT 1\nLIMIT 501" }])
         // The next queued request starts in the microtask that follows the finished one.
         while (resolvers.length === 0) { await new Promise((resolve) => setTimeout(resolve, 0)) }
         const queued = resolvers.shift()
         queued.resolve([[{ n: queued.sql }], [{ name: "n" }]])
-        assert.deepStrictEqual((await third).records, [{ n: "SELECT 3" }])
+        assert.deepStrictEqual((await third).records, [{ n: "SELECT 3\nLIMIT 501" }])
         await client.close()
     }
 
@@ -86,12 +113,24 @@ const request = (client, body, key) => new Promise((resolve, reject) => {
         await assert.rejects(() => request(client, { query: "SELECT 1", params: [], mode: "r" }), /connection was lost/i)
     }
 
-    // Closing rejects later requests.
+    // Closing rejects later requests, and answers the ones that were queued behind a running read.
     {
         const { connection } = stub([], undefined)
         const client = MySqlClient.forConnection(connection)
         await client.close()
         await assert.rejects(() => request(client, { query: "SELECT 1", params: [], mode: "r" }), /closed/i)
+    }
+    {
+        // A read that never started must fail fast instead of waiting for the webview timeout.
+        let release
+        const connection = { query: () => new Promise((resolve) => { release = resolve }), end: async () => { } }
+        const client = MySqlClient.forConnection(connection)
+        const running = request(client, { query: "SELECT 1", params: [], mode: "r" }, "a")
+        const queued = request(client, { query: "SELECT 2", params: [], mode: "r" }, "b")
+        await client.close()
+        await assert.rejects(() => queued, /closed/i)
+        release([[], []])
+        await running.then(() => undefined, () => undefined)
     }
 
     // A tunnel replaces the configured server address with the local forwarded port.

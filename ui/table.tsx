@@ -6,6 +6,9 @@ import deepEqual from "fast-deep-equal"
 import { escapeIdentifier, filterClause, fullValueSQL, getColumns, getIndexes, getTableList, getTableSchema, identList, isPreviewed, orderClause, rowKeyColumn, selectExpression } from "./dialect"
 import type { ColumnInfo, IndexInfo, TableListItem } from "./dialect"
 
+/** How much of the accumulated error text is kept; the panel shows a handful of lines. */
+const ERROR_MESSAGE_LIMIT = 4_000
+
 export const PAGE_SIZE = 10n
 export const pageCount = (count: bigint) => (count + PAGE_SIZE - 1n) / PAGE_SIZE
 export const pageOffset = (top: bigint, count: bigint) => {
@@ -267,10 +270,11 @@ export const useTableStore = createStore("useTableStore", {
         setPaging,
         getVisibleColumnsSQL,
         setVisibleColumns: async (columns: string[]) => {
-            if (columns.length === 0) { throw new Error() }
+            if (columns.length === 0) { throw new Error("At least one column must stay visible.") }
             const { columns: all, sort } = get()
             columns = [...new Set(columns)]  // remove duplicates
-            if (columns.some((column) => !all.find((v) => v.name === column))) { throw new Error() }
+            const unknown = columns.filter((column) => !all.some((v) => v.name === column))
+            if (unknown.length > 0) { throw new Error(`Unknown column: ${unknown.join(", ")}`) }
             // A hidden column cannot stay the sort key, or the order would look unexplained.
             const sortAfter = sort !== null && !columns.includes(sort.column) ? null : sort
             set({
@@ -281,7 +285,9 @@ export const useTableStore = createStore("useTableStore", {
         },
         getPageMax: () => pageCount(get().paging.numRecords),
         rerender: () => set({ _rerender: {} }),
-        addErrorMessage: (value: string) => set((s) => ({ errorMessage: s.errorMessage + value + "\n" })),
+        // Only the tail is kept: a long session of failing reads would otherwise grow this string
+        // without a bound, and the panel shows the last few lines anyway.
+        addErrorMessage: (value: string) => set((s) => ({ errorMessage: (s.errorMessage + value + "\n").slice(-ERROR_MESSAGE_LIMIT) })),
         /** Reloads the table list and the visible rows. This is the only refresh path: the session does not poll. */
         reloadAllTables: async (selectTable?: string) => {
             const state = get()
@@ -344,6 +350,7 @@ export const Table = () => {
                     <tr>
                         <th class="font-normal select-none pt-[3px] pb-[3px] pl-[1em] pr-[1em]"></th>
                         {columns.filter((v) => visibleColumns.includes(v.name)).map(({ name, type, nullable, default: defaultValue, primaryKey, autoIncrement: isAutoIncrement }, i) => <th
+                            scope="col"
                             style={{ width: getColumnWidths()[i]! }}
                             class={"font-normal select-none clickable" + (sort?.column === name ? " sorted" : "")}
                             title={`Sort by ${name}`}
@@ -469,9 +476,22 @@ const PageInput = (props: { page: bigint, totalPages: bigint, disabled: boolean,
     />
 }
 
+/**
+ * How many bytes are written out as hex. A 10 MB BLOB would otherwise become a 20 MB string on the
+ * way to the clipboard, which freezes the panel for a value a human cannot read anyway.
+ */
+const HEX_TEXT_LIMIT = 1_048_576
+
 /** Plain-text form of a cell value, used by the read-only snapshot and the clipboard. */
-export const cellText = (value: remote.MySqlValue): string =>
-    value instanceof Uint8Array ? `0x${blob2hex(value)}` : value === null ? "NULL" : String(value)
+export const cellText = (value: remote.MySqlValue): string => {
+    if (value instanceof Uint8Array) {
+        const hex = blob2hex(value, HEX_TEXT_LIMIT)
+        return value.length > HEX_TEXT_LIMIT
+            ? `0x${hex}\n-- ${value.length} bytes; the first ${HEX_TEXT_LIMIT} are shown. Read the rest with HEX(column) in the SQL editor.`
+            : `0x${hex}`
+    }
+    return value === null ? "NULL" : String(value)
+}
 
 /**
  * Reads the whole value of one cell. The page only carries a prefix for long text columns, so the
@@ -525,7 +545,7 @@ const TableRow = (props: { selected: boolean, onPreview: () => void, readonly re
         })))
         const content = JSON.stringify(record, (_key, value) => {
             if (typeof value === "bigint") { const number = Number(value); return Number.isSafeInteger(number) ? number : { type: "INTEGER", value: value.toString() } }
-            if (value instanceof Uint8Array) { return { type: "BLOB", hex: blob2hex(value) } }
+            if (value instanceof Uint8Array) { return { type: "BLOB", bytes: value.length, hex: blob2hex(value, HEX_TEXT_LIMIT) } }
             return value
         }, 2)
         props.onPreview()

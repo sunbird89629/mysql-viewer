@@ -48,13 +48,13 @@ const closedPort = async () => {
         assert.deepStrictEqual(
             tunnelArgs({ host: 'bastion' }, { host: '10.0.0.12', port: 3306 }, 13306),
             ['-N', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-o', 'ExitOnForwardFailure=yes',
-                '-o', 'ServerAliveInterval=30', '-L', '127.0.0.1:13306:10.0.0.12:3306', 'bastion'],
+                '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30', '-L', '127.0.0.1:13306:10.0.0.12:3306', 'bastion'],
         )
         // An explicit SSH port goes before the destination.
         assert.deepStrictEqual(
             tunnelArgs({ host: 'root@10.0.0.5', port: 2222 }, { host: 'db.internal', port: 3307 }, 40000),
             ['-N', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-o', 'ExitOnForwardFailure=yes',
-                '-o', 'ServerAliveInterval=30', '-L', '127.0.0.1:40000:db.internal:3307', '-p', '2222', 'root@10.0.0.5'],
+                '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30', '-L', '127.0.0.1:40000:db.internal:3307', '-p', '2222', 'root@10.0.0.5'],
         )
     }
 

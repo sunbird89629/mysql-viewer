@@ -18,10 +18,16 @@ changed.
 - Run `SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN`, `TABLE` and `VALUES` in the viewer or in a SQL document
   with `Ctrl+Enter`.
 - Open a read-only JSON snapshot of a row in an editor tab.
+- Results are bounded: a statement without its own `LIMIT` is read as at most 500 rows, and one cell
+  keeps at most 8,192 characters. The panel says when either limit applied, so a short result is
+  never mistaken for a complete one. Add a `LIMIT`, a narrower filter or `SUBSTRING()` for more.
 
 Every statement the extension sends is checked twice: an allow list on the client, and a read-only
 session on the server (`SET SESSION TRANSACTION READ ONLY`). `INSERT`, `UPDATE`, `DELETE`, DDL and
-`SET` cannot run.
+`SET` cannot run. The viewer and the SQL editor share one scanner (`shared/sql-lexer.ts`) and one
+policy (`shared/readonly.ts`), so a statement is judged the same way in both places. Comments,
+string literals and `/*! ... */` blocks are handled as MySQL handles them: a versioned comment is
+code, and `--` only starts a comment after a space.
 
 ## Database Explorer
 

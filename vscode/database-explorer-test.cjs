@@ -23,13 +23,14 @@ async function run() {
             if (retry) { retry = false; throw Error('permission denied') }
             return { records: [{ name: 'part_a', type: 'int', column_key: 'PRI' }] }
         }
-        return { records: ['part_b', 'part_a'].map(column_name => ({ name: 'pair', non_unique: 0, column_name })) }
+        // `SUB_PART` is a prefix index length, `INDEX_TYPE` is reported next to it.
+        return { records: [{ name: 'pair', non_unique: 0, column_name: 'part_b', sub_part: 10, index_type: 'BTREE' }, { name: 'pair', non_unique: 0, column_name: 'part_a', sub_part: null, index_type: 'BTREE' }] }
     })
     await assert.rejects(catalog.structure('other')); assert.equal(calls.length, 1)
     await assert.rejects(catalog.structure(name), /permission/)
     const [detail, duplicate] = await Promise.all([catalog.structure(name), catalog.structure(name)])
     assert.equal(detail, duplicate); assert.equal(detail.columns[0].primaryKey, true)
-    assert.deepEqual(detail.indexes[0], { name: 'pair', unique: true, columns: ['part_b', 'part_a'] }); assert.equal(calls.length, 5)
+    assert.deepEqual(detail.indexes[0], { name: 'pair', unique: true, columns: ['part_b(10)', 'part_a'], kind: 'BTREE' }); assert.equal(calls.length, 5)
 
     const sessions = new Map(), posts = [], opened = []
     let slow, generation = 1

@@ -1,12 +1,9 @@
-import { Packr, Unpackr } from "msgpackr"
 import { useTableStore } from "./table"
+import { packr, unpackr } from "../shared/msgpack"
 
 export type MySqlValue = string | number | bigint | Uint8Array | null
 
 export type Message = { data: { /* preact debugger also uses message events */ type: "sqlite3-editor-server" } & ({ requestId: undefined } | { requestId: number } & ({ err: string } | { body: Uint8Array })) }
-
-const packr = new Packr({ useRecords: false, preserveNumericTypes: true })
-const unpackr = new Unpackr({ largeBigIntToFloat: false, int64AsNumber: false, mapsAsObjects: true, useRecords: true, preserveNumericTypes: true })
 
 const vscode = window.acquireVsCodeApi?.()
 export const isVSCode = vscode !== undefined
@@ -19,32 +16,51 @@ export const openRowInEditor = (content: string, table: string | undefined, row:
 export const openCellInEditor = (content: string, column: string, table: string | undefined, row: string) => post("/openCellInEditor", { content, column, table, row })
 
 const queue: { start: number }[] = []
+/** True while the activity loop is scheduled, so it stops as soon as the last request settles. */
+let watching = false
 
-const loop = () => {
-    if (queue.length > 0 && Date.now() - queue[0]!.start > 1000) {
-        document.body.classList.add("querying")
-    } else {
-        document.body.classList.remove("querying")
+/**
+ * Marks the body as busy once a request has been pending for a second, which is what animates the
+ * progress bar. It used to run an animation frame loop for the whole life of the panel.
+ */
+const watch = () => {
+    if (watching) { return }
+    watching = true
+    const tick = () => {
+        const busy = queue.length > 0 && Date.now() - queue[0]!.start > 1000
+        document.body.classList.toggle("querying", busy)
+        if (queue.length === 0) {
+            document.body.classList.remove("querying")
+            watching = false
+            return
+        }
+        requestAnimationFrame(tick)
     }
-    requestAnimationFrame(loop)
+    requestAnimationFrame(tick)
 }
-loop()
 
 export type PostOptions = { withoutLogging?: boolean, coalesceKey?: string }
+
+/**
+ * How long a reply is awaited. The host cannot cancel a statement, so this bounds the wait, not the
+ * query: after it the panel stops listening and says that the result was not read.
+ */
+const TIMEOUT_MS = 120_000
 
 /** Send the data to the server with fetch(), or to the extension host with vscode.postMessage(). */
 export const post = async (url: string, body: unknown, opts: PostOptions = {}) => {
     const id = { start: Date.now() }
     queue.push(id)
+    watch()
     if (vscode !== undefined) {
         return new Promise<unknown>((resolve, reject) => {
             const requestId = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER)
             const timeout = window.setTimeout(() => {
                 window.removeEventListener("message", callback)
-                const message = "Request timed out; the result was not read."
+                const message = "No answer within " + TIMEOUT_MS / 1000 + " s; the result was not read. The statement may still be running on the server."
                 if (!opts.withoutLogging) { useTableStore.getState().addErrorMessage(message) }
                 reject(new Error(message))
-            }, 120000)
+            }, TIMEOUT_MS)
             const callback = ({ data }: Message) => {
                 if (data.type !== "sqlite3-editor-server" || data.requestId !== requestId) { return }
                 window.clearTimeout(timeout)

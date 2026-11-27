@@ -1,22 +1,23 @@
 import vscode from "vscode"
 import path from "path"
-import { Packr, Unpackr } from "msgpackr"
 import { randomUUID } from "crypto"
 import { applyEdits, format, parse, ParseError } from "jsonc-parser/lib/esm/main"
 import { MySqlClient } from "./mysql-client"
 import type { MySqlConnectionConfig } from "./mysql-client"
 import { openTunnel } from "./ssh-tunnel"
 import { Catalog, registerExplorer } from "./database-explorer"
+import { withCsp } from "./csp"
 import type { Tunnel } from "./ssh-tunnel"
 import { registerQueryEditor } from "./native-query-editor"
 import { registerSqlCompletion } from "./sql-completion"
 import { createSnapshotStore } from "./snapshot-store"
-import { isHistoryEntry, mutateHistory, parseHistory } from "../ui/history-data"
-import type { HistoryMutation } from "../ui/history-data"
+import { isHistoryEntry, mutateHistory, parseHistory } from "../shared/history-data"
+import type { HistoryMutation } from "../shared/history-data"
+import { packr, unpackr } from "../shared/msgpack"
 export { registerQueryEditor } from "./native-query-editor"
 
-const packr = new Packr({ useRecords: false, preserveNumericTypes: true })
-const unpackr = new Unpackr({ largeBigIntToFloat: false, int64AsNumber: false, mapsAsObjects: true, useRecords: true, preserveNumericTypes: true })
+/** The workspace-state keys the webview may write: its own view of the table browser. */
+const STATE_KEYS = /^(tableName|visibleColumns|columnWidths_v\d+|queryHistory|useCustomViewerQuery|customViewerQuery|sort|filter)$/
 
 /** A MySQL session has no file: `<connectionId>/<database>` identifies it in the query editor. */
 const sessionKey = (config: MySqlConnectionConfig) => `${config.id}/${config.database}`
@@ -118,8 +119,8 @@ export const activate = (context: vscode.ExtensionContext) => {
             session.listener = undefined
             session.panel = undefined
         })
-        const html = (await vscode.workspace.fs.readFile(vscode.Uri.joinPath(context.extensionUri, "webview", "index.html"))).toString()
-            .replace(/((?:src|href)=")\/([^"]+)(")/g, (_, m1, m2, m3) => m1 + panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "webview", m2)).toString() + m3)
+        const html = withCsp((await vscode.workspace.fs.readFile(vscode.Uri.joinPath(context.extensionUri, "webview", "index.html"))).toString()
+            .replace(/((?:src|href)=")\/([^"]+)(")/g, (_, m1, m2, m3) => m1 + panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "webview", m2)).toString() + m3), panel.webview)
         if (session.panel !== panel) { return }
         const panelId = Math.random().toString(36)
         session.listener = panel.webview.onDidReceiveMessage(({ requestId, path: url, body, coalesceKey }: { requestId: number, path: string, body: Uint8Array, coalesceKey?: string }) => {
@@ -130,7 +131,9 @@ export const activate = (context: vscode.ExtensionContext) => {
             switch (url) {
                 case "/setState": {
                     const { key: stateKey, value } = packr.unpack(body) as { key: string, value: unknown }
-                    if (typeof stateKey !== "string" || stateKey.startsWith("queryHistory:")) { res.status(400).send("Invalid state key"); break }
+                    // The webview owns a few named keys; history and anything else it invents stay out
+                    // of the workspace state.
+                    if (typeof stateKey !== "string" || !STATE_KEYS.test(stateKey) || stateKey.startsWith("queryHistory:")) { res.status(400).send("Invalid state key"); break }
                     context.workspaceState.update(stateKey, value)
                         .then(() => { res.send(packr.pack(null)) }, (err) => { res.status(400).send((err as Error).message) })
                     break

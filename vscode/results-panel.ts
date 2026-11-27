@@ -1,7 +1,8 @@
 import vscode from "vscode"
-import { addTab, closeTab, replaceTab, statementSummary } from "./results-tabs"
-import type { ResultTab, ResultTabData } from "./results-tabs"
+import { addTab, closeTab, evictedBy, replaceTab, statementSummary } from "../shared/results-tabs"
+import type { ResultTab, ResultTabData } from "../shared/results-tabs"
 import type { ParamValue } from "./sql-params"
+import { withCsp } from "./csp"
 
 /** What Re-run needs: the statement as written plus its bound parameter values. */
 export type RerunPlan = { sql: string, params: ParamValue[], display: string, source: string }
@@ -39,6 +40,7 @@ type State = {
     activeId: string | undefined
     error: string
     nextId: number
+    listener?: vscode.Disposable
 }
 
 const MESSAGE = "sqlite3-editor-results"
@@ -47,7 +49,7 @@ const MESSAGE = "sqlite3-editor-results"
  * One results panel per session: every executed statement gets a tab (at most five), and the panel
  * lives in the editor column beside the SQL document instead of inside the database viewer.
  */
-export const createResultsController = (context: vscode.ExtensionContext, deps: Deps): ResultsController => {
+export const createResultsController = (deps: Deps): ResultsController => {
     const log = (message: string) => deps.log?.(`results: ${message}`)
     const states = new Map<string, State>()
     /** How to re-run each tab; kept here so the webview payload stays display-only. */
@@ -57,8 +59,8 @@ export const createResultsController = (context: vscode.ExtensionContext, deps: 
         void state.panel.webview.postMessage({ type: MESSAGE, tabs: state.tabs, activeId: state.activeId, session: state.session, error: state.error })
     }
 
-    const html = async (webview: vscode.Webview) => (await vscode.workspace.fs.readFile(vscode.Uri.joinPath(deps.extensionUri, "webview", "results.html"))).toString()
-        .replace(/((?:src|href)=")\/([^"]+)(")/g, (_, open: string, asset: string, close: string) => open + webview.asWebviewUri(vscode.Uri.joinPath(deps.extensionUri, "webview", asset)).toString() + close)
+    const html = async (webview: vscode.Webview) => withCsp((await vscode.workspace.fs.readFile(vscode.Uri.joinPath(deps.extensionUri, "webview", "results.html"))).toString()
+        .replace(/((?:src|href)=")\/([^"]+)(")/g, (_, open: string, asset: string, close: string) => open + webview.asWebviewUri(vscode.Uri.joinPath(deps.extensionUri, "webview", asset)).toString() + close), webview)
 
     const ensure = async (session: string): Promise<State> => {
         const existing = states.get(session)
@@ -76,19 +78,18 @@ export const createResultsController = (context: vscode.ExtensionContext, deps: 
             panel.webview.html = await html(panel.webview)
         } catch (err) {
             log(`could not load results.html: ${err instanceof Error ? err.message : String(err)}`)
+            // A panel without markup would be handed out again by every later run: drop the state
+            // and the panel, so the next statement retries from scratch.
+            if (states.get(session) === state) { states.delete(session) }
+            panel.dispose()
             throw err
         }
-        panel.onDidDispose(() => { if (states.get(session) === state) { states.delete(session) } })
-        context.subscriptions.push(panel.webview.onDidReceiveMessage(async (message: unknown) => {
+        // The listener belongs to the panel, not to the extension: a session that opens and closes
+        // ten times would otherwise leave ten listeners in `subscriptions` for the window's lifetime.
+        state.listener = panel.webview.onDidReceiveMessage(async (message: unknown) => {
             const request = message as { type?: string, command?: string, id?: string, value?: string, column?: number }
             if (request.type === "sqlite3-editor-results-ready") { post(state); return }
-            if (request.command === "close" && typeof request.id === "string") {
-                state.tabs = closeTab(state.tabs, request.id)
-                if (state.tabs.length === 0) { panel.dispose(); return }
-                state.activeId = state.activeId === request.id ? state.tabs[state.tabs.length - 1]?.id : state.activeId
-                post(state)
-                return
-            }
+            if (request.command === "close" && typeof request.id === "string") { dropTab(state, request.id); return }
             if (request.command === "rerun" && typeof request.id === "string") {
                 const tab = state.tabs.find((candidate) => candidate.id === request.id)
                 const plan = plans.get(request.id)
@@ -103,7 +104,12 @@ export const createResultsController = (context: vscode.ExtensionContext, deps: 
             if (request.command === "openValue" && typeof request.value === "string") {
                 deps.openSnapshot(request.value, `cell · ${session}`)
             }
-        }))
+        })
+        panel.onDidDispose(() => {
+            state.listener?.dispose()
+            state.listener = undefined
+            if (states.get(session) === state) { states.delete(session) }
+        })
         log(`panel ready for ${session}`)
         return state
     }
@@ -116,12 +122,18 @@ export const createResultsController = (context: vscode.ExtensionContext, deps: 
         post(state)
     }
 
+    /** Adds a tab and releases the host-side state of the tab it evicts. */
+    const addResult = (state: State, tab: ResultTab) => {
+        for (const evicted of evictedBy(state.tabs, tab)) { plans.delete(evicted.id) }
+        state.tabs = addTab(state.tabs, tab)
+    }
+
     return {
         async begin(session, sql) {
             const state = await ensure(session)
             state.nextId += 1
             const id = `${session}#${state.nextId}`
-            state.tabs = addTab(state.tabs, { id, sql, summary: statementSummary(sql), columns: [], rows: [], total: 0, durationMs: 0, running: true })
+            addResult(state, { id, sql, summary: statementSummary(sql), columns: [], rows: [], total: 0, durationMs: 0, running: true })
             state.activeId = id
             state.error = ""
             state.panel.reveal(undefined, true)
@@ -139,7 +151,7 @@ export const createResultsController = (context: vscode.ExtensionContext, deps: 
             state.nextId += 1
             const id = `${session}#${state.nextId}`
             if (plan !== undefined) { plans.set(id, plan) }
-            state.tabs = addTab(state.tabs, { id, ...data })
+            addResult(state, { id, ...data })
             state.activeId = id
             state.error = ""
             state.panel.reveal(undefined, true)
@@ -154,6 +166,8 @@ export const createResultsController = (context: vscode.ExtensionContext, deps: 
             post(state)
         },
         dispose(session) {
+            // The panel goes, and so does everything remembered to re-run its tabs.
+            for (const id of [...plans.keys()]) { if (id.startsWith(`${session}#`)) { plans.delete(id) } }
             states.get(session)?.panel.dispose()
         },
     }

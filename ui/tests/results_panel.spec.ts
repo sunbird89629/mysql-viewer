@@ -155,7 +155,7 @@ test('a click selects a cell and only a double click opens it', async ({ page })
     await expect(page.locator("td[data-selected='true']")).toHaveCount(0)
 })
 
-test('copying takes the selected cell, not its truncated preview', async ({ page }) => {
+test('copying takes the selected cell, not the text the grid draws', async ({ page }) => {
     const long = "payload-" + "y".repeat(600)
     await openPanel(page)
     await page.evaluate((value) => {
@@ -170,10 +170,11 @@ test('copying takes the selected cell, not its truncated preview', async ({ page
     // With nothing selected the page leaves the browser's copy command alone.
     expect(await copyEvent(page)).toEqual({ text: "", handled: false })
 
-    // A click selects the cell; copy writes the whole value, not the 512-character preview.
+    // A click selects the cell; copy writes the whole value, not the 512 characters the grid draws.
     const cell = page.locator("tbody td").first()
     await cell.click()
-    await expect(cell).toContainText("… double-click for the full value")
+    await expect(cell).toContainText("…")
+    await expect(cell).not.toContainText("cut at")
     const copied = await copyEvent(page)
     expect(copied.handled).toBe(true)
     expect(copied.text).toBe(long)
@@ -187,6 +188,32 @@ test('copying takes the selected cell, not its truncated preview', async ({ page
         selection.addRange(range)
     })
     expect((await copyEvent(page)).handled).toBe(false)
+})
+
+test('a cell the host had to cut says so, and the footer explains a bounded result', async ({ page }) => {
+    await openPanel(page)
+    const cut = "x".repeat(8_192)
+    await page.evaluate((value) => {
+        window.postMessage({
+            type: "sqlite3-editor-results",
+            activeId: "b1",
+            session: "local/evaluation",
+            tabs: [{
+                id: "b1", sql: "SELECT payload FROM runs", summary: "SELECT payload FROM runs",
+                columns: ["payload"], rows: [[value]], total: 501, durationMs: 12,
+                shortened: true, rowLimited: true,
+            }],
+        }, "*")
+    }, cut)
+
+    // The cell is drawn as a preview and marked as cut, because the host kept only 8,192 characters.
+    const cell = page.locator("tbody td").first()
+    await expect(cell).toContainText("cut at 8192 characters")
+    // The footer names both limits instead of presenting 501 as the row count.
+    const foot = page.getByTestId("result-foot")
+    await expect(foot).toContainText("no LIMIT")
+    await expect(foot).toContainText("cut")
+    await expect(foot).not.toContainText("Showing the first")
 })
 
 test('the running tab hides the table until rows arrive', async ({ page }) => {

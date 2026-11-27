@@ -70,7 +70,7 @@ const StructureView = ({ tableName, schema, indexList, columns, external, onBack
             {indexList.length === 0 && <p class="schema-empty">No indexes</p>}
             {indexList.map((index) => <div class="schema-index" key={index.name}><div class="schema-index-info">
                 <div class="schema-index-name">{index.name}{index.name === "PRIMARY" && <span class="schema-badge">Primary</span>}</div>
-                <div class="schema-definition">{index.unique ? "UNIQUE " : ""}({index.columns.join(", ")})</div>
+                <div class="schema-definition">{index.unique ? "UNIQUE " : ""}({index.columns.join(", ")}){index.kind === "BTREE" ? "" : ` · ${index.kind}`}</div>
             </div></div>)}
         </section>
         <p class="schema-note">This view is read-only. Changing the structure needs a separate MySQL client.</p>

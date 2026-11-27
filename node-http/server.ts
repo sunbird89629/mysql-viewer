@@ -1,11 +1,8 @@
 import express from "express"
 import { createConnection } from "mysql2/promise"
 import type { Connection } from "mysql2/promise"
-import { Packr, Unpackr } from "msgpackr"
 import { assertReadOnly } from "../vscode/mysql-guard"
-
-const packr = new Packr({ useRecords: false, preserveNumericTypes: true })
-const unpackr = new Unpackr({ largeBigIntToFloat: false, int64AsNumber: false, mapsAsObjects: true, useRecords: true, preserveNumericTypes: true })
+import { packr, unpackr } from "../shared/msgpack"
 
 /**
  * Development mirror of the extension host. It serves the same `/query` contract so that the

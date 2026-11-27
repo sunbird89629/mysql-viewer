@@ -27,6 +27,9 @@ export const tunnelArgs = (ssh: SshTunnelConfig, target: TunnelTarget, localPort
         "-o", "ControlMaster=no",
         "-o", "ControlPath=none",
         "-o", "ExitOnForwardFailure=yes",
+        // No terminal is attached, so a passphrase or host-key question cannot be answered: fail
+        // with ssh's own message instead of waiting for the ready timeout.
+        "-o", "BatchMode=yes",
         "-o", "ServerAliveInterval=30",
         "-L", `127.0.0.1:${localPort}:${target.host}:${target.port}`,
     ]

@@ -1,9 +1,9 @@
 import * as remote from "./remote"
 import { createStore } from "./util"
-import { mutateHistory, parseHistory } from "./history-data"
-import type { HistoryEntry, HistoryMutation } from "./history-data"
-export type { HistoryEntry } from "./history-data"
-export { HISTORY_LIMIT, SQL_LIMIT, TOTAL_LIMIT, normalizeSQL, entrySize, prune, push, parseHistory } from "./history-data"
+import { mutateHistory, parseHistory } from "../shared/history-data"
+import type { HistoryEntry, HistoryMutation } from "../shared/history-data"
+export type { HistoryEntry } from "../shared/history-data"
+export { HISTORY_LIMIT, SQL_LIMIT, TOTAL_LIMIT, normalizeSQL, entrySize, prune, push, parseHistory } from "../shared/history-data"
 
 /** One line, bounded, for the list. */
 export const summarize = (sql: string, max = 120) => {

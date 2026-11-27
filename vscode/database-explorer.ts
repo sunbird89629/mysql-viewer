@@ -2,6 +2,7 @@ import vscode from "vscode"
 import { getTableList, getColumns, getIndexes } from "../shared/mysql-metadata"
 import type { MetadataQuery, TableListItem } from "../shared/mysql-metadata"
 import type { ExplorerConnection, ExplorerRequest, Structure } from "../shared/explorer"
+import { withCsp } from "./csp"
 
 /** One cache per session generation. Failed requests do not poison later retries. */
 export class Catalog {
@@ -88,7 +89,7 @@ export const registerExplorer = (context: vscode.ExtensionContext, deps: Deps) =
             view.onDidDispose(() => { listener.dispose(); if (current === view) { current = undefined } })
             const body = Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(root, "explorer.html"))).toString("utf8")
             if (current !== view) { return }
-            webview.html = body.replace(/((?:src|href)=")\/([^"]+)(")/g, (_, start, asset, end) => start + webview.asWebviewUri(vscode.Uri.joinPath(root, asset)) + end)
+            webview.html = withCsp(body.replace(/((?:src|href)=")\/([^"]+)(")/g, (_, start, asset, end) => start + webview.asWebviewUri(vscode.Uri.joinPath(root, asset)) + end), webview)
         },
     }), vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration("sqlite3-editor.mysqlConnections")) { publish() } }))
     return publish

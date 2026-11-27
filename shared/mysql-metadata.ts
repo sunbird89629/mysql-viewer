@@ -2,7 +2,7 @@ export type MetadataQuery = (sql: string, params: string[]) => Promise<{ records
 
 export type TableListItem = { name: string, type: "table" | "view" }
 export type ColumnInfo = { name: string, type: string, nullable: boolean, default: string | null, primaryKey: boolean, autoIncrement: boolean }
-export type IndexInfo = { name: string, unique: boolean, columns: string[] }
+export type IndexInfo = { name: string, unique: boolean, columns: string[], /** `BTREE`, `HASH`, `FULLTEXT` or `SPATIAL`. */ kind: string }
 
 export const escapeIdentifier = (ident: string) => {
     if (ident.includes("\x00")) { throw new Error("Invalid identifier") }
@@ -33,17 +33,21 @@ export const getColumns = async (table: string, query: MetadataQuery): Promise<C
     }))
 }
 
-/** Reads the indexes of one table, in index order. */
+/**
+ * Reads the indexes of one table, in index order. A prefix index keeps its length -- the column is
+ * reported as `name(10)` -- so the list matches what `SHOW CREATE TABLE` shows for the same index.
+ */
 export const getIndexes = async (table: string, query: MetadataQuery): Promise<IndexInfo[]> => {
     const result = await query(
-        "SELECT INDEX_NAME AS name, NON_UNIQUE AS non_unique, COLUMN_NAME AS column_name " +
+        "SELECT INDEX_NAME AS name, NON_UNIQUE AS non_unique, COLUMN_NAME AS column_name, SUB_PART AS sub_part, INDEX_TYPE AS index_type " +
         "FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY INDEX_NAME, SEQ_IN_INDEX",
         [table])
     const indexes = new Map<string, IndexInfo>()
     for (const record of result?.records ?? []) {
         const name = String(record.name)
-        const index = indexes.get(name) ?? { name, unique: Number(record.non_unique) === 0, columns: [] }
-        index.columns.push(String(record.column_name ?? "(expression)"))
+        const index = indexes.get(name) ?? { name, unique: Number(record.non_unique) === 0, columns: [], kind: String(record.index_type ?? "BTREE") }
+        const column = String(record.column_name ?? "(expression)")
+        index.columns.push(record.sub_part === null || record.sub_part === undefined ? column : `${column}(${record.sub_part})`)
         indexes.set(name, index)
     }
     return [...indexes.values()]
@@ -56,4 +60,3 @@ export const getTableSchema = async (table: string, query: MetadataQuery): Promi
     const ddl = row?.["Create Table"] ?? row?.["Create View"]
     return typeof ddl === "string" ? ddl : null
 }
-

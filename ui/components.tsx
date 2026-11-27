@@ -2,9 +2,6 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks"
 import type { JSXInternal } from "preact/src/jsx"
 import type { ReadonlyDeep } from "type-fest"
 import * as remote from "./remote"
-import Tippy from "@tippyjs/react"
-import 'tippy.js/dist/tippy.css'
-import type { ReactElement } from "react"
 import { render } from "preact"
 
 /** Typed version of `<select>` */
@@ -64,38 +61,6 @@ export const persistentRef = <T extends unknown>(key: string, defaultValue: T) =
             set current(newValue: ReadonlyDeep<T>) { remote.setState(key, value = newValue).catch(console.error) },
         }
     })[0]
-}
-
-/** {@link useState} but the value is persisted to the server. */
-export const persistentUseState = <T extends unknown>(key: string, defaultValue: T) => {
-    const [state, setState] = useState<ReadonlyDeep<T>>(remote.getState(key) ?? defaultValue as ReadonlyDeep<T>)
-    return [state, (value: T) => {
-        remote.setState(key, value).catch(console.error)
-        setState(value as ReadonlyDeep<T>)
-    }] as const
-}
-
-export const Tooltip = (props: { content: string, children: preact.ComponentChildren }) =>
-    <Tippy arrow={false} content={props.content} animation={false} placement={"left"}>{props.children as ReactElement}</Tippy>
-
-export const SVGOnlyCheckbox = (props: { icon: string, checked?: boolean, onClick: (checked: boolean, ev: MouseEvent) => void, class?: string, title: string, label?: string, "data-testid"?: string }) => {
-    return <Tooltip content={props.title}>
-        <button type="button" aria-label={props.title} aria-pressed={props.checked} title={props.title} class={"align-middle select-none px-2 py-1 [border-radius:1px] inline-block cursor-pointer focus:outline focus:outline-2 focus:outline-blue-300 " + (props.checked ? "bg-gray-300 " : "hover:bg-gray-300 active:bg-inherit ") + (props.class ?? "")}
-            onClick={(ev) => props.onClick(!props.checked, ev)}
-            data-testid={props["data-testid"]}>
-            <svg aria-hidden="true" class="inline w-[1em] h-[1em]"><use xlinkHref={props.icon} /></svg>{props.label && <span class="ml-1">{props.label}</span>}
-        </button>
-    </Tooltip>
-}
-
-export const SVGCheckbox = (props: { icon: string, tabIndex?: number, checked?: boolean, onClick: (checked: boolean) => void, class?: string, title?: string, children?: preact.ComponentChildren, "data-testid"?: string }) => {
-    return <span tabIndex={props.tabIndex} class={"align-middle hover:bg-gray-300 active:bg-inherit select-none pl-2 pr-2 [border-radius:1px] inline-block cursor-pointer " + (props.class ?? "")}
-        title={props.title}
-        onClick={() => props.onClick(!props.checked)}
-        data-testid={props["data-testid"]}>
-        <svg class="inline w-[1em] h-[1em]"><use xlinkHref={props.icon} /></svg>
-        <span class="ml-1">{props.children}</span>
-    </span>
 }
 
 export const Checkbox = (props: { style?: JSXInternal.CSSProperties, checked: boolean, onChange: (value: boolean) => void, text: string, tabIndex?: number, class?: string }) =>

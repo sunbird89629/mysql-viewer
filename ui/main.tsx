@@ -5,6 +5,7 @@ import { TableSelector } from "./table_selector"
 import * as remote from "./remote"
 import { Button, Highlight, renderContextmenu } from "./components"
 import { escapeIdentifier, getTableList } from "./dialect"
+import { violation } from "../shared/readonly"
 import { Table, useTableStore } from "./table"
 import { SchemaView, ExplorerSchema } from "./schema_view"
 import { HistoryView } from "./history_view"
@@ -27,31 +28,8 @@ declare global {
     }
 }
 
-/** Looping animation to indicate loading state, visible only when body.querying. */
-const LoadingIndicator = () => {
-    const ref = useRef<HTMLDivElement>(null)
-    let x = 0
-    const width = 200
-    const t = Date.now()
-    useEffect(() => {
-        if (ref.current === null) { return }
-        let canceled = false
-        const loop = () => {
-            if (canceled) { return }
-            if (document.body.classList.contains("querying")) {
-                ref.current!.style.left = `${x}px`
-                x = (Date.now() - t) % (window.innerWidth + width) - width
-                ref.current!.style.opacity = "1"
-            } else {
-                ref.current!.style.opacity = "0"
-            }
-            requestAnimationFrame(loop)
-        }
-        loop()
-        return () => { canceled = true }
-    }, [])
-    return <div class="progressbar inline-block select-none pointer-events-none absolute top-0 z-[100] h-[5px] bg-primary opacity-0 [transition:opacity_0.5s_cubic-bezier(1.000,0.060,0.955,-0.120)]" ref={ref} style={{ width: width + "px" }}></div>
-}
+/** The loading bar: it animates while `body.querying` is set, so an idle panel draws nothing. */
+const LoadingIndicator = () => <div class="progressbar" aria-hidden="true"></div>
 
 /** The root element. */
 const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history", initialStructure?: string }) => {
@@ -165,7 +143,9 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
     const execute = async (text: string) => {
         const sql = text.trim().replace(/;\s*$/, "")
         if (sql === "") { setQueryError("Enter a SQL query first."); return }
-        if (!/^\s*(select|with|show|desc|describe|explain|table)\b/i.test(sql)) { setQueryError("The viewer is read-only. Use the SQL Editor for other statements."); return }
+        // The same policy the host enforces, so the viewer and the SQL editor never disagree about
+        // what is a read.
+        if (violation(sql) !== null) { setQueryError("The viewer is read-only. Use the SQL Editor for other statements."); return }
         setQueryError("")
         const started = performance.now()
         try {

@@ -32,6 +32,7 @@ const vscode = {
                 viewType, title, column, options, disposed: false,
                 webview: {
                     html: '',
+                    cspSource: 'vscode-webview://unit-test',
                     postMessage: (message) => { posted.push(message); return Promise.resolve(true) },
                     onDidReceiveMessage: () => disposable(),
                     asWebviewUri: (uri) => uri,
@@ -92,6 +93,11 @@ controller.addConnection('local/evaluation', client)
     console.log('errors:', errors, 'warnings:', warned)
     const message = posted.find((entry) => entry.type === 'sqlite3-editor-results')
     console.log('tabs in payload:', message?.tabs?.length, JSON.stringify(message?.tabs?.[0]?.columns))
+    // The panel page carries the policy that keeps a value from becoming executable markup.
+    const page = panels[0].webview.html
+    assert.match(page, /Content-Security-Policy/, 'the page has a CSP meta tag')
+    assert.match(page, /script-src vscode-webview:\/\/unit-test/, 'scripts only from the extension')
+    assert.match(page, /default-src 'none'/, 'nothing loads from the network')
     const messages = posted.filter((entry) => entry.type === 'sqlite3-editor-results')
     assert.strictEqual(messages.length, 2, 'a running tab and then the filled tab are posted')
     assert.strictEqual(messages[0].tabs[0].running, true, 'the first post is the running tab')

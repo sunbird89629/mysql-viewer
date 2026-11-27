@@ -11,6 +11,9 @@
  * and literals) becomes a positional `?` for MySQL, bound in order.
  */
 
+import { placeholders as placeholdersOf, spans, stripComments as stripCommentsOnly } from "../shared/sql-lexer"
+import type { Placeholder } from "../shared/sql-lexer"
+
 export type ParamValue = string | number | boolean | null
 export type BindResult = {
     /** The statement that goes to the driver: placeholders become `?`. */
@@ -150,47 +153,7 @@ export const parseParams = (block: string): ParsedParams => {
 }
 
 /** Placeholder names in the statement, in order, skipping comments and literals. */
-export const placeholderNames = (sql: string): string[] => {
-    const names: string[] = []
-    let index = 0
-    while (index < sql.length) {
-        const character = sql[index]!
-        const next = sql[index + 1]
-        if (character === "-" && next === "-" || character === "#") {
-            const end = sql.indexOf("\n", index)
-            index = end === -1 ? sql.length : end
-            continue
-        }
-        if (character === "/" && next === "*") {
-            const end = sql.indexOf("*/", index + 2)
-            index = end === -1 ? sql.length : end + 2
-            continue
-        }
-        if (character === "'" || character === '"' || character === "`") {
-            const quote = character
-            index += 1
-            while (index < sql.length) {
-                const current = sql[index]!
-                if (current === "\\" && quote !== "`") { index += 2; continue }
-                if (current === quote) {
-                    if (sql[index + 1] === quote) { index += 2; continue }
-                    index += 1
-                    break
-                }
-                index += 1
-            }
-            continue
-        }
-        if (character === ":") {
-            let end = index + 1
-            while (end < sql.length && /[A-Za-z0-9_]/.test(sql[end]!)) { end += 1 }
-            const name = sql.slice(index + 1, end)
-            if (NAME.test(name)) { names.push(name); index = end; continue }
-        }
-        index += 1
-    }
-    return names
-}
+export const placeholderNames = (sql: string): string[] => placeholdersOf(sql).map((placeholder) => placeholder.name)
 
 export type BindOptions = {
     /**
@@ -206,13 +169,14 @@ export type BindOptions = {
  * every value that must be used has to appear, so a typo fails before the statement reaches the server.
  */
 export const bindParams = (sql: string, values: Map<string, ParamValue>, options: BindOptions = {}): BindResult => {
-    const names = placeholderNames(sql)
+    const marks = placeholdersOf(sql)
     const mustBeUsed = options.mustBeUsed ?? new Set(values.keys())
-    if (names.length === 0) {
+    if (marks.length === 0) {
         const declared = [...values.keys()].filter((name) => mustBeUsed.has(name))
         if (declared.length === 0) { return { sql, params: [], display: stripComments(sql) } }
         return { error: `The statement uses no :name placeholder, but -- params: declares ${declared.map((name) => `"${name}"`).join(", ")}.` }
     }
+    const names = marks.map((mark) => mark.name)
     const missing = [...new Set(names)].filter((name) => !values.has(name))
     if (missing.length > 0) {
         return { error: `Missing a value for ${missing.map((name) => `:${name}`).join(", ")}. Add it to the -- params: line above the statement, or to -- global params:.` }
@@ -221,67 +185,46 @@ export const bindParams = (sql: string, values: Map<string, ParamValue>, options
     if (unused.length > 0) {
         return { error: `-- params: declares ${unused.map((name) => `"${name}"`).join(", ")}, but the statement never uses it.` }
     }
-
-    const params: ParamValue[] = []
     let bound = ""
-    let display = ""
-    let index = 0
-    while (index < sql.length) {
-        const character = sql[index]!
-        const next = sql[index + 1]
-        if (character === "-" && next === "-" || character === "#") {
-            // The comment leaves the statement, the line break after it stays for readability.
-            const end = sql.indexOf("\n", index)
-            const stop = end === -1 ? sql.length : end
-            bound += sql.slice(index, stop)
-            index = stop
+    let cursor = 0
+    for (const mark of marks) {
+        bound += sql.slice(cursor, mark.from) + "?"
+        cursor = mark.to
+    }
+    bound += sql.slice(cursor)
+    return { sql: bound, params: marks.map((mark) => values.get(mark.name)!), display: tidy(inlineValues(sql, marks, values)) }
+}
+
+/**
+ * The same statement with the values written out and the comments dropped, which is what the panel
+ * shows. Comment removal keeps the line breaks, so the layout survives.
+ */
+const inlineValues = (sql: string, marks: readonly Placeholder[], values: ReadonlyMap<string, ParamValue>): string => {
+    const byFrom = new Map(marks.map((mark) => [mark.from, mark]))
+    let out = ""
+    for (const span of spans(sql)) {
+        if (span.kind === "comment") { out += sql.slice(span.from, span.to).replace(/[^\n]/g, ""); continue }
+        if (span.kind === "executable") {
+            const body = sql.slice(span.bodyFrom, span.bodyTo)
+            const inner = marks
+                .filter((mark) => mark.from >= span.bodyFrom && mark.to <= span.bodyTo)
+                .map((mark) => ({ ...mark, from: mark.from - span.bodyFrom, to: mark.to - span.bodyFrom }))
+            out += sql.slice(span.from, span.bodyFrom) + inlineValues(body, inner, values) + sql.slice(span.bodyTo, span.to)
             continue
         }
-        if (character === "/" && next === "*") {
-            const end = sql.indexOf("*/", index + 2)
-            const stop = end === -1 ? sql.length : end + 2
-            const removed = sql.slice(index, stop)
-            bound += removed
-            display += (removed.match(/\n/g) ?? []).join("")
-            index = stop
-            continue
-        }
-        if (character === "'" || character === '"' || character === "`") {
-            const quote = character
-            const from = index
-            index += 1
-            while (index < sql.length) {
-                const current = sql[index]!
-                if (current === "\\" && quote !== "`") { index += 2; continue }
-                if (current === quote) {
-                    if (sql[index + 1] === quote) { index += 2; continue }
-                    index += 1
-                    break
-                }
-                index += 1
-            }
-            bound += sql.slice(from, index)
-            display += sql.slice(from, index)
-            continue
-        }
-        if (character === ":") {
-            let end = index + 1
-            while (end < sql.length && /[A-Za-z0-9_]/.test(sql[end]!)) { end += 1 }
-            const name = sql.slice(index + 1, end)
-            if (NAME.test(name)) {
-                const value = values.get(name)!
-                params.push(value)
-                bound += "?"
-                display += literalOf(value)
-                index = end
+        let index = span.from
+        while (index < span.to) {
+            const mark = byFrom.get(index)
+            if (mark !== undefined && mark.to <= span.to) {
+                out += literalOf(values.get(mark.name)!)
+                index = mark.to
                 continue
             }
+            out += sql[index]
+            index += 1
         }
-        bound += character
-        display += character
-        index += 1
     }
-    return { sql: bound, params, display: tidy(display) }
+    return out
 }
 
 /**
@@ -297,8 +240,8 @@ export const prepareParams = (sql: string, block: string | null, globals: Readon
     return bindParams(sql, merged, { mustBeUsed: new Set(local.values.keys()) })
 }
 
-/** Removes comments while keeping the line breaks they contained. */
-export const stripComments = (sql: string): string => tidy(sql.replace(/--[^\n]*|#[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, (match) => (match.match(/\n/g) ?? []).join("")))
+/** Removes comments, including a `--` that sits inside a literal, keeping their line breaks. */
+export const stripComments = (sql: string): string => tidy(stripCommentsOnly(sql))
 
 /**
  * Trims trailing whitespace, drops the blank lines that comment removal leaves behind and the
