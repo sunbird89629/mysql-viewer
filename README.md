@@ -141,6 +141,8 @@ opens in a new tab. Use **MySQL Viewer: Disconnect** to close the connection.
 
 ## Development
 
+See [DESIGN.md](DESIGN.md) for the rules for the user interface.
+
 ```sh
 npm install                 # installs ui and node-http workspaces
 cd vscode && npm install    # the extension is not a workspace member
