@@ -62,11 +62,23 @@ SELECT * FROM turn_events WHERE conversation_id = :chat_id AND kind = 'chunk';
   malformed line reports its line number.
 - A `:name` with no value anywhere is reported before the statement is sent.
 
+## SQL Notebook
+
+Open a UTF-8 `.sql` file in VS Code. Select **Reopen Editor With… → SQL Notebook**.
+Each SQL statement appears in its own cell. Select **Run Cell** to see its result below the statement.
+
+Open your MySQL connection before you run a cell. To set the connection in the file, put
+`-- database: <connection-id>/<database>` on the first line. Otherwise, select an open connection
+when you run a cell. The same named parameters and read-only rules apply.
+
+The notebook saves SQL code cells as plain text. Use SQL comments for notes. Query results stay
+in the notebook editor, outside the `.sql` file.
+
 ## Query history
 
 In VS Code, **Connect to MySQL** opens **Recent queries** for the selected connection. Successful
-queries from both **SQL Editor** and **Custom query** appear there with their execution time,
-duration, and row count. Select a query to preview it, then choose **Open in SQL Editor** to edit
+queries from **SQL Editor**, **SQL Notebook**, and **Custom query** appear there with their execution
+time, duration, and row count. Select a query to preview it. Select **Open in SQL Editor** to edit
 or run it manually. The **Table** tab opens the table browser, and **SQL Editor** starts a new draft.
 
 - In the standalone web viewer, **History** records successful `Custom query` statements and clicking

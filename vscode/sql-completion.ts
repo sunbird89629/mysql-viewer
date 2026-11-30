@@ -1,5 +1,6 @@
 import vscode from "vscode"
 import type { MySqlClient } from "./mysql-client"
+import { isNotebookCellDocument } from "./notebook-source"
 import { suggest } from "./sql-completion-core"
 import type { Suggestion } from "./sql-completion-core"
 
@@ -20,8 +21,14 @@ const KIND: Record<Suggestion["kind"], vscode.CompletionItemKind> = {
  * mentions, then table names, then keywords. Everything comes from `information_schema`, cached for
  * a few seconds so that typing does not issue a query per keystroke.
  */
-export const registerSqlCompletion = (context: vscode.ExtensionContext, getClient: (session: string) => MySqlClient | undefined) => {
+export const registerSqlCompletion = (
+    context: vscode.ExtensionContext,
+    getClient: (session: string) => MySqlClient | undefined,
+    sessionOfCellDocument: (document: vscode.TextDocument) => string | undefined,
+) => {
     const cache = new Map<string, { fetchedAt: number, tables: Map<string, string[]> }>()
+    const sessionFor = (doc: vscode.TextDocument) =>
+        isNotebookCellDocument(doc) ? sessionOfCellDocument(doc) : sessionOf(doc)
 
     const loadTables = async (session: string, client: MySqlClient): Promise<Map<string, string[]>> => {
         const cached = cache.get(session)
@@ -40,14 +47,15 @@ export const registerSqlCompletion = (context: vscode.ExtensionContext, getClien
         return tables
     }
 
+    const forgetOnClose = vscode.workspace.onDidCloseTextDocument((doc) => {
+        const session = sessionFor(doc)
+        if (session !== undefined) { cache.delete(session) }
+    })
     context.subscriptions.push(
-        vscode.workspace.onDidCloseTextDocument((doc) => {
-            const session = sessionOf(doc)
-            if (session !== undefined) { cache.delete(session) }
-        }),
+        forgetOnClose,
         vscode.languages.registerCompletionItemProvider({ language: "sql" }, {
             async provideCompletionItems(doc, position) {
-                const session = sessionOf(doc)
+                const session = sessionFor(doc)
                 if (session === undefined) { return undefined }
                 const client = getClient(session)
                 if (client === undefined) { return undefined }

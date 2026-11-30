@@ -18,6 +18,10 @@ sql-completion-core.ts
 sql-completion-test.cjs
 sql-lexer-test.cjs
 sql-lens.ts
+sql-notebook.ts
+notebook-source.ts
+notebook-output.ts
+sql-executor.ts
 sql-statements.ts
 sql-statements-test.cjs
 results-panel.ts
@@ -32,6 +36,8 @@ ssh-tunnel-test.cjs
 snapshot-store.ts
 snapshot-store-test.cjs
 lens-run-test.cjs
+notebook-source-test.cjs
+sql-notebook-test.cjs
 native-query-editor.ts
 tsconfig.json
 **/.gitignore

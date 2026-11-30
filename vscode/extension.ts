@@ -10,6 +10,7 @@ import { withCsp } from "./csp"
 import type { Tunnel } from "./ssh-tunnel"
 import { registerQueryEditor } from "./native-query-editor"
 import { registerSqlCompletion } from "./sql-completion"
+import { notebookSessionForDocument, registerSqlNotebook } from "./sql-notebook"
 import { createSnapshotStore } from "./snapshot-store"
 import { isHistoryEntry, mutateHistory, parseHistory } from "../shared/history-data"
 import type { HistoryMutation } from "../shared/history-data"
@@ -93,7 +94,17 @@ export const activate = (context: vscode.ExtensionContext) => {
             }).catch((err: Error) => { void vscode.window.showWarningMessage(`Could not save query history: ${err.message}`) })
         },
     })
-    registerSqlCompletion(context, (session) => queryEditor.getClient(session))
+    registerSqlCompletion(context, (session) => queryEditor.getClient(session), notebookSessionForDocument)
+    registerSqlNotebook(context, {
+        getClient: (session) => queryEditor.getClient(session),
+        sessions: () => [...sessions.values()].map((session) => ({
+            key: session.key,
+            label: `${connectionLabel(session.config)} · ${session.config.database}`,
+        })),
+        execute: (session, plan, options) => queryEditor.execute(session, plan, options),
+        prepare: (source, block, globals) => queryEditor.prepare(source, block, globals),
+        log: queryEditor.log,
+    })
 
     /**
      * Opens (or reveals) the table browser of a session. Closing the panel only closes the view:

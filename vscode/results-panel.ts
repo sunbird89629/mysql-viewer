@@ -1,11 +1,10 @@
 import vscode from "vscode"
 import { addTab, closeTab, evictedBy, replaceTab, statementSummary } from "../shared/results-tabs"
 import type { ResultTab, ResultTabData } from "../shared/results-tabs"
-import type { ParamValue } from "./sql-params"
+import type { RerunPlan } from "./sql-executor"
 import { withCsp } from "./csp"
 
-/** What Re-run needs: the statement as written plus its bound parameter values. */
-export type RerunPlan = { sql: string, params: ParamValue[], display: string, source: string }
+export type { RerunPlan } from "./sql-executor"
 
 export type ResultsController = {
     /**

@@ -2,10 +2,10 @@ import vscode from "vscode"
 import type { MySqlClient } from "./mysql-client"
 import { registerSqlLens, sessionOf } from "./sql-lens"
 import { createResultsController } from "./results-panel"
-import type { RerunPlan } from "./results-panel"
-import { RESULT_CELL_LIMIT, RESULT_ROW_LIMIT, statementSummary, shortenCell } from "../shared/results-tabs"
-import { globalParamsOf, literalOf, paramsBlockAt, parseParams, placeholderNames, prepareParams } from "./sql-params"
-import type { BindResult, ParamValue } from "./sql-params"
+import { createSqlExecutor, recordingOf } from "./sql-executor"
+import type { ExecutionOutcome, RerunPlan } from "./sql-executor"
+import { paramsBlockAt } from "./sql-params"
+import type { ParamValue } from "./sql-params"
 import { splitStatements } from "./sql-statements"
 import type { ResultTabData } from "../shared/results-tabs"
 
@@ -24,6 +24,12 @@ export function registerQueryEditor(context: vscode.ExtensionContext, options: {
     })
     const log = (message: string) => output.appendLine(`[${new Date().toISOString()}] ${message}`)
 
+    const executor = createSqlExecutor({
+        getClient: (session) => clients.get(session),
+        onExecuted: options.onExecuted,
+        log,
+    })
+
     const results = createResultsController({
         extensionUri: context.extensionUri,
         openSnapshot: options.openSnapshot,
@@ -34,27 +40,6 @@ export function registerQueryEditor(context: vscode.ExtensionContext, options: {
     const database = sessionOf
     const lensChanged = new vscode.EventEmitter<void>()
     context.subscriptions.push(lensChanged)
-
-    const display = (value: unknown): string => value === null
-        ? "NULL"
-        : value instanceof Uint8Array
-            ? `BLOB (${value.length} bytes)`
-            : String(value ?? "")
-
-    /**
-     * Applies the `-- global params:` values and then the statement's own `-- params:` block. A
-     * placeholder without a value, an unused value or a `:name` with no value at all is reported
-     * instead of being sent to the server.
-     */
-    const prepare = (sql: string, block: string | null, globals: ReadonlyMap<string, ParamValue>): BindResult => {
-        // The block holds the values themselves, and an output channel is easy to paste into a
-        // bug report: its size is what a failed run needs, not its contents.
-        log(`prepare: block=${block === null ? "none" : `${block.length} chars`} globals=${globals.size} sql=${JSON.stringify(sql).slice(0, 200)}`)
-        return prepareParams(sql, block, globals)
-    }
-
-    /** The document-wide values a statement can use, plus whatever is wrong with their declaration. */
-    const globalsOf = (lines: readonly string[]) => globalParamsOf(lines)
 
     /** The Run lens hands the document-wide values over as JSON, so a click needs no re-parse. */
     const globalsFrom = (argument: unknown): Map<string, ParamValue> => {
@@ -70,90 +55,54 @@ export function registerQueryEditor(context: vscode.ExtensionContext, options: {
 
     /** Runs one statement against an open session; a statement with rows lands in a results tab. */
     const executeStatement = async (db: string, plan: RerunPlan, addTab = true): Promise<ResultTabData | undefined> => {
-        const { sql, params, display: executedSql, source } = plan
-        log(`execute: session=${db} params=${params.length} addTab=${addTab} sql=${JSON.stringify(sql).slice(0, 200)}`)
         const client = clients.get(db)
         if (!client) {
             log(`execute: no open client for ${db} (open sessions: ${[...clients.keys()].join(", ") || "none"})`)
             void vscode.window.showErrorMessage("Open the MySQL connection in MySQL Viewer before running this query.")
             return undefined
         }
-        const started = Date.now()
+        log(`execute: session=${db} params=${plan.params.length} addTab=${addTab} sql=${JSON.stringify(plan.sql).slice(0, 200)}`)
         // A tab appears before the query runs, so a slow statement does not look like a dead click.
-        const tabId = addTab ? await results.begin(db, executedSql) : undefined
+        const tabId = addTab ? await results.begin(db, plan.display) : undefined
         if (tabId !== undefined) { log(`execute: running tab ${tabId}`) }
+        const outcome = await executor.execute(db, plan)
+        if (outcome.kind === "error") {
+            if (tabId !== undefined) { results.close(db, tabId) }
+            void vscode.window.showErrorMessage(outcome.message)
+            return undefined
+        }
+        if (outcome.kind === "noRows") {
+            if (tabId !== undefined) { results.close(db, tabId) }
+            void vscode.window.showInformationMessage("SQL statement executed.")
+            return undefined
+        }
         try {
-            const summary = sql.replace(/\s+/g, " ").trim().slice(0, 60)
-            const result = await vscode.window.withProgress(
-                { location: vscode.ProgressLocation.Notification, title: `Running ${summary}…` },
-                () => client.query(sql, params),
-            )
-            // The client caps a statement that has no LIMIT of its own; the panel says so rather
-            // than presenting a lower bound as the row count.
-            const rowLimited = result.limited === true
-            if (rowLimited) { log(`execute: the row cap applied after ${result.records?.length ?? 0} rows`) }
-            log(`execute: rows=${result.records?.length ?? 0} columns=${result.columns?.length ?? 0} after ${Date.now() - started} ms`)
-            if (!result.columns || !result.records) {
-                if (tabId !== undefined) { results.close(db, tabId) }
-                void vscode.window.showInformationMessage("SQL statement executed.")
-                return undefined
-            }
-            const columns = result.columns
-            let shortened = false
-            const rows = result.records.slice(0, RESULT_ROW_LIMIT).map((record) => columns.map((column) => {
-                const cell = shortenCell(display(record[column]))
-                if (cell.shortened) { shortened = true }
-                return cell.text
-            }))
-            if (shortened) { log(`execute: cut a cell at ${RESULT_CELL_LIMIT} characters`) }
-            const data: ResultTabData = {
-                sql: executedSql,
-                summary: statementSummary(executedSql),
-                columns,
-                rows,
-                total: result.records.length,
-                durationMs: Date.now() - started,
-                shortened: shortened || undefined,
-                rowLimited: rowLimited || undefined,
-            }
-            if (clients.get(db) === client) {
-                options.onExecuted?.(db, { sql: source, executedAt: Date.now(), durationMs: data.durationMs, rows: data.total })
-            }
             if (tabId !== undefined) {
-                await results.update(db, tabId, data, plan)
+                await results.update(db, tabId, outcome.data, plan)
                 log(`execute: filled tab ${tabId}`)
             } else {
-                await results.show(db, data, plan)
+                await results.show(db, outcome.data, plan)
             }
-            return data
+            return outcome.data
         } catch (err) {
             if (tabId !== undefined) { results.close(db, tabId) }
-            log(`execute: failed after ${Date.now() - started} ms ${err instanceof Error ? err.stack ?? err.message : String(err)}`)
+            log(`execute: could not render the result ${err instanceof Error ? err.stack ?? err.message : String(err)}`)
             void vscode.window.showErrorMessage(`SQL query failed: ${err instanceof Error ? err.message : String(err)}`)
             return undefined
         }
     }
 
-    /** The text kept in the history: self-contained, so reopening it runs the same statement. */
-    const recordingOf = (source: string, block: string | null, globals: ReadonlyMap<string, ParamValue>): string => {
-        const local = block === null ? new Map<string, ParamValue>() : parseParams(block).values
-        const used = new Set(placeholderNames(source))
-        const inherited = [...globals].filter(([name]) => used.has(name) && !local.has(name))
-        const prefix = [
-            inherited.length === 0 ? "" : `-- global params: ${inherited.map(([name, value]) => `${name} = ${literalOf(value)}`).join(", ")}`,
-            block === null ? "" : `-- params: ${block.trim()}`,
-        ].filter((line) => line !== "").join("\n")
-        return prefix === "" ? source : `${prefix}\n${source}`
-    }
-
     const runPrepared = async (db: string, source: string, block: string | null, globals: ReadonlyMap<string, ParamValue>) => {
-        const prepared = prepare(source, block, globals)
+        const prepared = executor.prepare(source, block, globals)
         if ("error" in prepared) { void vscode.window.showErrorMessage(prepared.error); return }
         await executeStatement(db, { ...prepared, source: recordingOf(source, block, globals) })
     }
 
     /** Ctrl+Enter / the editor title button: run the selection, or the whole document. */
     const run = async () => {
+        // A notebook cell has its own Run command. Reaching this command from a notebook keybinding
+        // must not warn about a missing `-- database:` header in a plain text document.
+        if (vscode.window.activeNotebookEditor !== undefined) { return }
         const editor = vscode.window.activeTextEditor
         const doc = editor?.document
         if (!editor || !doc || doc.languageId !== "sql") { vscode.window.showWarningMessage("Open a SQL document to run a query."); return }
@@ -171,7 +120,7 @@ export function registerQueryEditor(context: vscode.ExtensionContext, options: {
             ? paramsBlockAt(lines, statement?.line ?? editor.selection.active.line)
             : paramsBlockAt(lines, editor.selection.start.line)
         // The document-wide values apply to a selection too: they are not tied to one statement.
-        const globals = globalsOf(lines)
+        const globals = executor.globalsOf(lines)
         if (globals.errors.length > 0) { void vscode.window.showErrorMessage(globals.errors.join("\n")); return }
         await runPrepared(db, editor.selection.isEmpty && statement ? statement.sql : sql, block, globals.values)
     }
@@ -199,6 +148,16 @@ export function registerQueryEditor(context: vscode.ExtensionContext, options: {
         addConnection(db: string, client: MySqlClient) { clients.set(db, client); lensChanged.fire() },
         /** The session behind a `-- database:` header, used by the completion provider. */
         getClient(db: string): MySqlClient | undefined { return clients.get(db) },
+        /** The shared engine, without a results panel: the notebook controller renders its own sink. */
+        execute(db: string, plan: RerunPlan, options?: { progress?: boolean }): Promise<ExecutionOutcome> {
+            return executor.execute(db, plan, options)
+        },
+        /** The same parameter binding the text editor uses. */
+        prepare(source: string, block: string | null, globals: ReadonlyMap<string, ParamValue>) {
+            return executor.prepare(source, block, globals)
+        },
+        /** The shared output channel, so the notebook logs beside the text editor. */
+        log,
         removeConnection(db: string, client: MySqlClient) { if (clients.get(db) === client) { clients.delete(db); lensChanged.fire() } },
         /** Closes the results panel of a session when its connection goes away. */
         disposeResults(db: string) { results.dispose(db) },

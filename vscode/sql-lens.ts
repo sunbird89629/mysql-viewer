@@ -1,4 +1,5 @@
 import vscode from "vscode"
+import { isNotebookCellDocument } from "./notebook-source"
 import { splitStatements } from "./sql-statements"
 import { globalParamsOf, paramsBlockAt, parseParams, placeholderNames } from "./sql-params"
 
@@ -16,6 +17,9 @@ export const registerSqlLens = (
     return vscode.languages.registerCodeLensProvider({ language: "sql" }, {
             onDidChangeCodeLenses: changed,
             provideCodeLenses(doc) {
+                // A notebook cell has the native Run gutter and the notebook controller. A second
+                // Run link inside the cell would be a duplicate action for the same statement.
+                if (isNotebookCellDocument(doc)) { return [] }
                 const session = sessionOf(doc)
                 if (session === undefined || !isConnected(session)) { return [] }
                 const lines = doc.getText().split(/\r?\n/)
