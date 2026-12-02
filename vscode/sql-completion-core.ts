@@ -3,7 +3,7 @@
 export type SuggestionKind = "column" | "table" | "function" | "keyword"
 export type Suggestion = { label: string, kind: SuggestionKind, detail?: string }
 
-/** MySQL 8 keywords worth completing. The full reserved set is longer; this is the useful part. */
+/** MySQL 8 keywords worth completing. The full keyword and reserved-word sets are longer; this is the useful part. */
 export const MYSQL_KEYWORDS: readonly string[] = [
     "ADD", "AFTER", "ALL", "ALTER", "ANALYZE", "AND", "AS", "ASC", "AUTO_INCREMENT", "BEFORE", "BEGIN",
     "BETWEEN", "BIGINT", "BINARY", "BLOB", "BOTH", "BY", "CASCADE", "CASE", "CHANGE", "CHAR", "CHARACTER",
@@ -16,7 +16,7 @@ export const MYSQL_KEYWORDS: readonly string[] = [
     "INNER", "INOUT", "INSERT", "INT", "INTEGER", "INTERVAL", "INTO", "IS", "ITERATE", "JOIN", "JSON", "KEY",
     "KEYS", "KILL", "LATERAL", "LEADING", "LEAVE", "LEFT", "LIKE", "LIMIT", "LINES", "LOAD", "LOCK", "LONG",
     "LONGBLOB", "LONGTEXT", "LOOP", "MATCH", "MEDIUMBLOB", "MEDIUMINT", "MEDIUMTEXT", "MOD", "MODIFIES",
-    "NATURAL", "NOT", "NULL", "NUMERIC", "OF", "ON", "OPTIMIZE", "OPTION", "OPTIONALLY", "OR", "ORDER", "OUT",
+    "NATURAL", "NOT", "NULL", "NUMERIC", "OF", "OFFSET", "ON", "OPTIMIZE", "OPTION", "OPTIONALLY", "OR", "ORDER", "OUT",
     "OUTER", "OUTFILE", "OVER", "PARTITION", "PRECISION", "PRIMARY", "PROCEDURE", "RANGE", "READ", "REAL",
     "RECURSIVE", "REFERENCES", "REGEXP", "RELEASE", "RENAME", "REPEAT", "REPLACE", "REQUIRE", "RESTRICT",
     "RETURN", "REVOKE", "RIGHT", "RLIKE", "ROLLUP", "ROW", "ROWS", "SCHEMA", "SCHEMAS", "SELECT", "SEPARATOR",

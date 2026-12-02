@@ -43,6 +43,12 @@ assert.deepStrictEqual(referencedTables("SELECT 1"), [])
 // Without metadata the provider still has keywords to offer.
 assert.ok(suggest({ sql: "SELECT * FROM unknown", prefix: "SEL", tables: new Map() }).some((i) => i.label === "SELECT" && i.kind === "keyword"))
 
+// OFFSET is a clause word, not a reserved word. It completes after LIMIT and after a line break.
+for (const sql of ["SELECT * FROM orders LIMIT 10 OFF", "SELECT * FROM orders\nLIMIT\n  10\nOFF"]) {
+    assert.deepStrictEqual(suggest({ sql, prefix: "OFF", tables }), [{ label: "OFFSET", kind: "keyword" }])
+    assert.deepStrictEqual(suggest({ sql, prefix: "off", tables }), [{ label: "OFFSET", kind: "keyword" }])
+}
+
 // Builtin functions complete too, and rank above plain keywords.
 {
     const items = suggest({ sql: "SELECT ", prefix: "json_unq", tables: new Map() })

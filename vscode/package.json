@@ -1,7 +1,7 @@
 {
   "name": "mysql-viewer",
   "displayName": "MySQL Viewer",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Browse MySQL databases read-only, like a spreadsheet.",
   "main": "extension.js",
   "publisher": "sunbird",
@@ -45,6 +45,15 @@
           }
         ],
         "priority": "option"
+      }
+    ],
+    "grammars": [
+      {
+        "scopeName": "source.sql.mysql.injection",
+        "path": "./syntaxes/sql-mysql.injection.tmLanguage.json",
+        "injectTo": [
+          "source.sql"
+        ]
       }
     ],
     "viewsContainers": {

@@ -1,0 +1,10 @@
+{
+  "scopeName": "source.sql.mysql.injection",
+  "injectionSelector": "L:source.sql - (comment, string)",
+  "patterns": [
+    {
+      "match": "(?i)(?<![\\w.$@:#])OFFSET(?![\\w$])",
+      "name": "keyword.other.DML.sql"
+    }
+  ]
+}
