@@ -4,11 +4,13 @@ export const APP_URL = 'http://localhost:5173/'
 
 /**
  * Loads the webview and waits for it to finish booting (it renders only after reading the workspace
- * state), so that a test's own `setViewerQuery` cannot race with the startup one.
+ * state), so that a test's own `setViewerQuery` cannot race with the startup one. The legacy Table
+ * mode is gone: the panel lands on History and the standalone build on Custom query, so every data
+ * test drives the shared grid through the opt-in query route.
  */
 export const gotoApp = async (page: Page) => {
     await page.goto(APP_URL)
-    await page.getByTestId('mode-table').waitFor()
+    await page.getByTestId('history-button').waitFor()
 }
 
 /**
@@ -28,16 +30,19 @@ export const insertRows = async (page: Page, table: string, columns: string[], r
     await exec(page, `INSERT INTO \`${table}\` (${columns.map((column) => `\`${column}\``).join(", ")}) VALUES ${values}`, rows.flat())
 }
 
-/** Replaces the fixtures of a table and points the viewer at it. */
+/**
+ * Replaces the fixtures of a table and shows all of its rows in the Custom query tab. The legacy
+ * Table mode is removed, so the shared grid is exercised through the opt-in query route.
+ */
 export const seed = async (page: Page, table: string, definition: string, columns: string[], rows: unknown[][] = []) => {
     await exec(page, `DROP TABLE IF EXISTS \`${table}\``)
     await exec(page, `CREATE TABLE \`${table}\` (${definition})`)
     if (rows.length > 0) { await insertRows(page, table, columns, rows) }
-    await page.evaluate(async (name) => {
-        const table = (window as any).useTableStore
-        await table.getState().reloadAllTables(name)
-        await table.getState().setViewerQuery({ tableName: name })
-    }, table)
+    await page.evaluate(async (query) => {
+        const store = (window as any).useTableStore
+        await store.getState().setViewerQuery({ customViewerQuery: query })
+    }, `SELECT * FROM \`${table}\``)
+    await page.getByTestId('mode-query').click()
 }
 
 /** The rows `1..count` with a `name` column that makes ordering easy to verify. */

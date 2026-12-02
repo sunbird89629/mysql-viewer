@@ -17,8 +17,8 @@ import type { HistoryMutation } from "../shared/history-data"
 import { packr, unpackr } from "../shared/msgpack"
 export { registerQueryEditor } from "./native-query-editor"
 
-/** The workspace-state keys the webview may write: its own view of the table browser. */
-const STATE_KEYS = /^(tableName|visibleColumns|columnWidths_v\d+|queryHistory|useCustomViewerQuery|customViewerQuery|sort|filter)$/
+/** The workspace-state keys the webview may write: its own view of the query results. */
+const STATE_KEYS = /^(visibleColumns|columnWidths_v\d+|queryHistory|customViewerQuery|sort|filter)$/
 
 /** A MySQL session has no file: `<connectionId>/<database>` identifies it in the query editor. */
 const sessionKey = (config: MySqlConnectionConfig) => `${config.id}/${config.database}`
@@ -65,7 +65,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         tunnel?: Tunnel
         panel?: vscode.WebviewPanel
         listener?: vscode.Disposable
-        landingTab: "history" | "table" | "schema"
+        landingTab: "history" | "schema"
         targetTable?: string
         generation: number
         catalog: Catalog
@@ -107,8 +107,9 @@ export const activate = (context: vscode.ExtensionContext) => {
     })
 
     /**
-     * Opens (or reveals) the table browser of a session. Closing the panel only closes the view:
-     * the connection, the SQL documents and the results panel stay alive until Disconnect.
+     * Opens (or reveals) the viewer panel of a session on History or on an object's structure page.
+     * Closing the panel only closes the view: the connection, the SQL documents and the results panel
+     * stay alive until Disconnect.
      */
     const attachViewer = async (session: Session, tab: Session["landingTab"], tableName?: string) => {
         session.landingTab = tab
@@ -227,7 +228,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         panel.reveal()
     }
 
-    /** Ends a session: close the connection, its results and its table browser. */
+    /** Ends a session: close the connection, its results and its viewer panel. */
     const endSession = async (key: string) => {
         const session = sessions.get(key)
         if (session === undefined) { return }
@@ -309,14 +310,14 @@ export const activate = (context: vscode.ExtensionContext) => {
         }
     }
 
-    /** Reopens the table browser of an open session; the connection outlives its panel. */
-    const showBrowser = async () => {
+    /** Reopens the query history of an open session; the connection outlives its panel. */
+    const showQueryHistory = async () => {
         const keys = [...sessions.keys()]
         if (keys.length === 0) { void vscode.window.showInformationMessage("No MySQL session is open. Run 'Connect to MySQL' first."); return }
-        const picked = await vscode.window.showQuickPick(keys, { placeHolder: "Show the table browser of which session?" })
+        const picked = await vscode.window.showQuickPick(keys, { placeHolder: "Show the query history of which session?" })
         if (picked === undefined) { return }
         const session = sessions.get(picked)
-        if (session !== undefined) { await attachViewer(session, "table") }
+        if (session !== undefined) { await attachViewer(session, "history") }
     }
 
     const disconnect = async () => {
@@ -328,7 +329,10 @@ export const activate = (context: vscode.ExtensionContext) => {
     }
 
     context.subscriptions.push(
-        vscode.commands.registerCommand("sqlite3-editor.showBrowser", showBrowser),
+        vscode.commands.registerCommand("sqlite3-editor.showQueryHistory", showQueryHistory),
+        // Kept as a hidden alias so an existing keybinding or script that still calls the old command
+        // opens the query history instead of a removed mode.
+        vscode.commands.registerCommand("sqlite3-editor.showBrowser", showQueryHistory),
         vscode.commands.registerCommand("sqlite3-editor.disconnectMySql", disconnect),
         { dispose: () => { for (const key of [...sessions.keys()]) { void endSession(key) } } },
         vscode.workspace.registerTextDocumentContentProvider("sqlite-editor-snapshot", {

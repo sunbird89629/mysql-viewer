@@ -1,13 +1,11 @@
 import { render } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
 import { QueryEditor } from "./query_editor"
-import { TableSelector } from "./table_selector"
 import * as remote from "./remote"
-import { Button, Highlight, renderContextmenu } from "./components"
-import { escapeIdentifier, getTableList } from "./dialect"
+import { Button } from "./components"
 import { violation } from "../shared/readonly"
 import { Table, useTableStore } from "./table"
-import { SchemaView, ExplorerSchema } from "./schema_view"
+import { ExplorerSchema } from "./schema_view"
 import { HistoryView } from "./history_view"
 import { ColumnPicker } from "./column_picker"
 import { useHistoryStore } from "./query-history"
@@ -32,31 +30,18 @@ declare global {
 const LoadingIndicator = () => <div class="progressbar" aria-hidden="true"></div>
 
 /** The root element. */
-const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history", initialStructure?: string }) => {
+const App = ({ initialTab, initialStructure }: { initialTab: "query" | "history", initialStructure?: string }) => {
     const [structure, setStructure] = useState(initialStructure)
     const pendingStructure = useRef<string>()
     const [showQueryEditor, setShowQueryEditor] = useState(false)
     const errorMessage = useTableStore((s) => s.errorMessage)
-    const tableList = useTableStore((s) => s.tableList)
     const setViewerQuery = useTableStore((s) => s.setViewerQuery)
-    const useCustomViewerQuery = useTableStore((s) => s.useCustomViewerQuery)
     const customViewerQuery = useTableStore((s) => s.customViewerQuery)
-    const tableName = useTableStore((s) => s.tableName)
-    const [viewerTab, setViewerTab] = useState<"data" | "schema" | "history">(initialTab)
-    const [tablesLoaded, setTablesLoaded] = useState(initialTab === "data")
-    const [tableLoadFailed, setTableLoadFailed] = useState(false)
-    const tableRef = useRef<HTMLDivElement>(null)
-    const moreActionsRef = useRef<HTMLDetailsElement>(null)
+    const [viewerTab, setViewerTab] = useState<"query" | "history">(initialTab)
+    const refresh = useTableStore((s) => s.refresh)
 
     // Register keyboard shortcuts
     useEventListener("keydown", onKeydown)
-
-    useEventListener("click", (event) => {
-        const menu = moreActionsRef.current
-        if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) {
-            menu.open = false
-        }
-    })
 
     // Call preventDefault() on unhandled contextmenu events while the context menu is open
     useEventListener("contextmenu", (ev) => {
@@ -68,17 +53,15 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
         }
     }, { current: document.body })
 
-    // Viewer query draft, ordering, filtering and the read-only query mode.
+    // Query draft, ordering, filtering and the read-only query mode.
     const sort = useTableStore((s) => s.sort)
     const setSort = useTableStore((s) => s.setSort)
     const filter = useTableStore((s) => s.filter)
     const setFilter = useTableStore((s) => s.setFilter)
     const invalidQuery = useTableStore((s) => s.invalidQuery)
     const numRecords = useTableStore((s) => s.paging.numRecords)
-    const reloadAllTables = useTableStore((s) => s.reloadAllTables)
     const viewerLoading = useTableStore((s) => s.viewerLoading)
     const viewerStale = useTableStore((s) => s.viewerStale)
-    const pendingQuery = useTableStore((s) => s.pendingQuery)
     const [queryDraft, setQueryDraft] = useState(customViewerQuery)
     const [queryError, setQueryError] = useState("")
     const [filterDraft, setFilterDraft] = useState(filter)
@@ -88,42 +71,26 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
     const filterTimer = useRef<number | undefined>(undefined)
 
     const queryDraftDirty = queryDraft.trim() !== customViewerQuery.trim() && queryDraft.trim() !== ""
-    const queryIsEmpty = useCustomViewerQuery && customViewerQuery.trim() === ""
-    const noTables = !useCustomViewerQuery && tableList.length === 0
+    const queryIsEmpty = customViewerQuery.trim() === ""
     const examples = [
-        `SELECT * FROM ${escapeIdentifier(tableName ?? "table-name")}`,
+        "SELECT * FROM `table-name`",
         "SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()",
-        "SHOW CREATE TABLE table-name",
+        "SHOW CREATE TABLE `table-name`",
     ]
 
     useEffect(() => { setQueryDraft(customViewerQuery) }, [customViewerQuery])
-    useEffect(() => {
-        if (pendingQuery === null) { return }
-        useTableStore.setState({ pendingQuery: null })
-        setQueryError("")
-        setQueryDraft(pendingQuery)
-    }, [pendingQuery])
     useEffect(() => { setFilterDraft(filter) }, [filter])
-    useEffect(() => { if (useCustomViewerQuery) { queryTextarea?.focus() } }, [useCustomViewerQuery, queryTextarea])
+    useEffect(() => { if (viewerTab === "query") { queryTextarea?.focus() } }, [viewerTab, queryTextarea])
     useEffect(() => {
         if (!pendingLeaveQuery) { return }
         leaveQueryDialogRef.current?.showModal()
     }, [pendingLeaveQuery])
     useEventListener("close", () => { setPendingLeaveQuery(false) }, leaveQueryDialogRef)
 
-    const switchMode = (toQuery: boolean) => {
-        if (toQuery === useCustomViewerQuery) { return }
-        if (toQuery && viewerTab === "schema") { setViewerTab("data") }
-        setQueryError("")
-        // Leaving the query mode with an unexecuted draft asks first; the draft itself is kept either way.
-        if (!toQuery && queryDraftDirty) { pendingStructure.current = undefined; setPendingLeaveQuery(true); return }
-        setViewerQuery({ useCustomViewerQuery: toQuery }).catch(console.error)
-    }
-    const showTable = () => { setViewerTab("data"); switchMode(false) }
     useEventListener("message", ({ data }) => {
         if (!remote.isVSCode || data?.type !== "sqlite3-editor-viewer-tab") { return }
         if (data.tab === "schema" && typeof data.tableName === "string") {
-            if (!structure && viewerTab !== "history" && useCustomViewerQuery && queryDraftDirty) {
+            if (!structure && viewerTab !== "history" && queryDraftDirty) {
                 pendingStructure.current = data.tableName
                 setPendingLeaveQuery(true)
             } else { setStructure(data.tableName) }
@@ -132,7 +99,6 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
         setStructure(undefined)
         pendingStructure.current = undefined
         if (data.tab === "history") { setViewerTab("history") }
-        if (data.tab === "table") { showTable() }
     })
     useEffect(() => { if (remote.isVSCode) { void remote.post("/viewerReady", {}).catch(console.error) } }, [])
     const applyFilter = (value: string) => {
@@ -149,7 +115,7 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
         setQueryError("")
         const started = performance.now()
         try {
-            await setViewerQuery({ useCustomViewerQuery: true, customViewerQuery: sql })
+            await setViewerQuery({ customViewerQuery: sql })
         } catch (err) {
             console.error(err)
             return  // a failed statement leaves no history entry
@@ -168,7 +134,7 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
     /** Replays a stored statement: the mode switch and the read-only check are the same as typing it. */
     const replay = (entry: { sql: string }) => {
         setQueryDraft(entry.sql)
-        setViewerTab("data")
+        setViewerTab("query")
         void execute(entry.sql)
     }
 
@@ -176,23 +142,6 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
     const setVisibleColumns = useTableStore((s) => s.setVisibleColumns)
     const columns = useTableStore((s) => s.columns)
     const historyCount = useHistoryStore((s) => s.entries.length)
-    /** The three top-level tabs: History is a view of its own, Table and Custom query keep the old modes. */
-    const topTab = viewerTab === "history" ? "history" : useCustomViewerQuery ? "query" : "table"
-    const tableLoading = !structure && topTab === "table" && !tablesLoaded
-    useEffect(() => {
-        if (!tableLoading || tableLoadFailed) { return }
-        let active = true
-        void readTables().then(async ({ tableList, tableName }) => {
-            if (!active) { return }
-            useTableStore.setState({ tableList })
-            await setViewerQuery({ tableName })
-            if (active) { setTablesLoaded(true) }
-        }).catch((err) => {
-            if (active) { setTableLoadFailed(true) }
-            console.error(err)
-        })
-        return () => { active = false }
-    }, [tableLoading, tableLoadFailed, setViewerQuery])
     const openSQL = (prefill: string) => { void remote.openNativeQuery(undefined, prefill).catch(console.error) }
 
     if (structure) { return <ExplorerSchema key={structure} name={structure} onBack={() => setStructure(undefined)} /> }
@@ -208,89 +157,51 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
                 <div class="viewer-globals">
                     <Button onClick={() => {
                         if (!remote.isVSCode) { setShowQueryEditor(!showQueryEditor); return }
-                        if (viewerTab === "history") { openSQL(""); return }
-                        void remote.openNativeQuery(tableName).catch(console.error)
+                        openSQL("")
                     }} data-testid="query-editor-toggle">SQL Editor</Button>
-                    {viewerTab !== "history" && <Button secondary disabled={tableLoading && !tableLoadFailed} onClick={() => {
-                        if (tableLoadFailed) { setTableLoadFailed(false); return }
-                        void reloadAllTables().catch(console.error)
+                    {viewerTab === "query" && <Button secondary disabled={viewerLoading || queryIsEmpty} onClick={() => {
+                        void refresh().catch(console.error)
                     }} data-testid="refresh">Refresh</Button>}
-
-                    {viewerTab !== "history" && !tableLoading && <details ref={moreActionsRef} class="inline-block relative align-middle">
-                        <summary class="cursor-pointer px-2 py-1 bg-gray-200 focus:outline focus:outline-2">More actions</summary>
-                        <div class="more-actions absolute z-50 min-w-[240px] p-2 bg-white border border-gray-400 shadow-lg" onClick={(event) => {
-                            if (event.target instanceof Element && event.target.closest("button")) {
-                                if (moreActionsRef.current) { moreActionsRef.current.open = false }
-                            }
-                        }}>
-                            {!useCustomViewerQuery && tableName && <button onClick={() => { setViewerTab("schema") }}>Show Table Schema and Indexes</button>}
-                            <button onClick={() => { reloadAllTables().catch(console.error) }}>Refresh</button>
-                            {!useCustomViewerQuery && tableName && <button onClick={() => { navigator.clipboard.writeText(tableName).catch(console.error) }}>Copy Table Name</button>}
-                            {tableName && <button onClick={async () => { setViewerTab("data"); await useTableStore.getState().seedQuery(`SELECT * FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${JSON.stringify(tableName)}`) }}>Describe Columns in Query Mode</button>}
-                        </div>
-                    </details>}
                 </div>
             </div>
 
             <nav class="viewer-tabs" role="tablist" aria-label="Viewer tab">
-                <button type="button" role="tab" aria-selected={topTab === "table"} class={topTab === "table" ? "active" : ""} onClick={showTable} data-testid="mode-table">Table</button>
-                <button type="button" role="tab" aria-selected={topTab === "query"} class={topTab === "query" ? "active" : ""} onClick={() => { setViewerTab("data"); switchMode(true) }} data-testid="mode-query">Custom query{queryDraftDirty && <span class="viewer-dirty-dot" title="This draft has not been run">●</span>}</button>
-                <button type="button" role="tab" aria-selected={topTab === "history"} class={topTab === "history" ? "active" : ""} onClick={() => { setViewerTab("history") }} data-testid="history-button">History{historyCount > 0 && <span class="viewer-tab-count">{historyCount}</span>}</button>
+                <button type="button" role="tab" aria-selected={viewerTab === "query"} class={viewerTab === "query" ? "active" : ""} onClick={() => { setViewerTab("query") }} data-testid="mode-query">Custom query{queryDraftDirty && <span class="viewer-dirty-dot" title="This draft has not been run">●</span>}</button>
+                <button type="button" role="tab" aria-selected={viewerTab === "history"} class={viewerTab === "history" ? "active" : ""} onClick={() => { setViewerTab("history") }} data-testid="history-button">History{historyCount > 0 && <span class="viewer-tab-count">{historyCount}</span>}</button>
             </nav>
 
-            {viewerTab !== "history" && !tableLoading && (!useCustomViewerQuery
-                ? <h2 class="pt-[var(--page-padding)]">
-                    <div class="mb-2">
-                        <ColumnPicker columns={columns} visible={visibleColumns} onChange={setVisibleColumns}>
-                            <Highlight>SELECT </Highlight>
-                        </ColumnPicker>
-                        <Highlight> FROM </Highlight>
-                        {tableName === undefined ? <>No tables</> : <TableSelector
-                            value={tableName}
-                            onChange={(value) => { setViewerQuery({ tableName: value }).catch(console.error) }}
-                            tables={tableList}
-                            onContextMenu={(ev) => {
-                                renderContextmenu(ev, <>
-                                    <button onClick={() => { setViewerTab("schema") }}>Show Table Schema and Indexes</button>
-                                    <hr />
-                                    <button onClick={() => { navigator.clipboard.writeText(tableName).catch(console.error) }}>Copy Table Name</button>
-                                </>)
-                            }}
-                        />}
-                    </div>
-                </h2>
-                : <section class="viewer-query" aria-label="Custom query">
-                    <textarea
-                        ref={setQueryTextarea}
-                        class="viewer-query-sql"
-                        spellcheck={false}
-                        autocomplete="off"
-                        placeholder="SELECT * FROM table-name"
-                        aria-label="Custom query SQL"
-                        data-testid="custom-query-input"
-                        value={queryDraft}
-                        onInput={(ev) => { setQueryDraft(ev.currentTarget.value); setQueryError("") }}
-                        onKeyDown={(ev) => {
-                            if (ev.ctrlKey && ev.code === "Enter") { ev.preventDefault(); ev.stopPropagation(); runQuery().catch(console.error) }
-                        }}
-                    ></textarea>
-                    {queryDraft.trim() === "" && <div class="viewer-query-examples">
-                        <span>Try</span>
-                        {examples.map((sql) => <button type="button" class="viewer-query-example" key={sql} onClick={() => { setQueryDraft(sql); queryTextarea?.focus() }}>{sql}</button>)}
-                    </div>}
-                    <div class="viewer-query-actions">
-                        <Button onClick={() => { runQuery().catch(console.error) }} data-testid="run-query">Run query<span class="opacity-60 ml-2 [font-size:70%]">Ctrl+Enter</span></Button>
-                        {remote.isVSCode && <Button secondary={true} data-testid="open-in-sql-editor" onClick={() => { remote.openNativeQuery(tableName, queryDraft).catch(console.error) }}>Open in SQL Editor</Button>}
-                        <span class="viewer-query-hint">Read-only · counting a complex query can take a while</span>
-                    </div>
-                    {(queryError !== "" || invalidQuery !== null) && <p class="viewer-error" role="alert" data-testid="query-error">{queryError !== "" ? queryError : invalidQuery}</p>}
-                </section>)}
+            {viewerTab === "query" && <section class="viewer-query" aria-label="Custom query">
+                <textarea
+                    ref={setQueryTextarea}
+                    class="viewer-query-sql"
+                    spellcheck={false}
+                    autocomplete="off"
+                    placeholder="SELECT * FROM `table-name`"
+                    aria-label="Custom query SQL"
+                    data-testid="custom-query-input"
+                    value={queryDraft}
+                    onInput={(ev) => { setQueryDraft(ev.currentTarget.value); setQueryError("") }}
+                    onKeyDown={(ev) => {
+                        if (ev.ctrlKey && ev.code === "Enter") { ev.preventDefault(); ev.stopPropagation(); runQuery().catch(console.error) }
+                    }}
+                ></textarea>
+                {queryDraft.trim() === "" && <div class="viewer-query-examples">
+                    <span>Try</span>
+                    {examples.map((sql) => <button type="button" class="viewer-query-example" key={sql} onClick={() => { setQueryDraft(sql); queryTextarea?.focus() }}>{sql}</button>)}
+                </div>}
+                <div class="viewer-query-actions">
+                    <Button onClick={() => { runQuery().catch(console.error) }} data-testid="run-query">Run query<span class="opacity-60 ml-2 [font-size:70%]">Ctrl+Enter</span></Button>
+                    {remote.isVSCode && <Button secondary={true} data-testid="open-in-sql-editor" onClick={() => { openSQL(queryDraft) }}>Open in SQL Editor</Button>}
+                    <span class="viewer-query-hint">Read-only · counting a complex query can take a while</span>
+                </div>
+                {(queryError !== "" || invalidQuery !== null) && <p class="viewer-error" role="alert" data-testid="query-error">{queryError !== "" ? queryError : invalidQuery}</p>}
+            </section>}
         </section>
 
-        <section class="data-area" aria-label="Table data and schema">
-            <div class="viewer-meta" style={{ display: viewerTab === "data" && !tableLoading ? undefined : "none" }}>
+        <section class="data-area" aria-label={viewerTab === "history" ? "Query history" : "Query results"}>
+            <div class="viewer-meta" style={{ display: viewerTab === "query" ? undefined : "none" }}>
                 <div class="viewer-meta-info">
-                    {useCustomViewerQuery && <span class="viewer-readonly-badge">Read-only</span>}
+                    <span class="viewer-readonly-badge">Read-only</span>
                     {viewerLoading && <span class="viewer-loading-chip" role="status">Loading…</span>}
                     {viewerStale && <span class="viewer-stale-chip">Showing the last successful result</span>}
                     <span data-testid="row-count">{numRecords.toString()} {numRecords === 1n ? "row" : "rows"}</span>
@@ -299,13 +210,14 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
                     <span class="viewer-meta-sub" data-testid="capability-notice" title="Completion, code lenses and syntax diagnostics are unavailable in this box; completion works in SQL documents.">· completion in SQL documents only</span>
                 </div>
                 <div class="viewer-meta-actions">
+                    {columns.length > 0 && <ColumnPicker columns={columns} visible={visibleColumns} onChange={setVisibleColumns} />}
                     <input
                         class="viewer-filter"
                         aria-label="Filter rows"
                         placeholder="Filter rows…"
                         data-testid="viewer-filter"
                         value={filterDraft}
-                        disabled={noTables || queryIsEmpty}
+                        disabled={queryIsEmpty}
                         onInput={(ev) => {
                             const value = ev.currentTarget.value
                             setFilterDraft(value)
@@ -320,35 +232,19 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
                     {sort !== null && <button type="button" class="viewer-clear-sort" onClick={() => { setSort(null).catch(console.error) }} data-testid="clear-sort">Clear sort ×</button>}
                 </div>
             </div>
-            {viewerTab !== "history" && !tableLoading && <nav class="schema-tabs" aria-label="Table view">
-                <button type="button" class={viewerTab === "data" ? "active" : ""} aria-current={viewerTab === "data" ? "page" : undefined} onClick={() => setViewerTab("data")} data-testid="data-button">Data</button>
-                {!useCustomViewerQuery && <button type="button" class={viewerTab === "schema" ? "active" : ""} aria-current={viewerTab === "schema" ? "page" : undefined} onClick={() => setViewerTab("schema")} data-testid="schema-button">Schema</button>}
-            </nav>}
-            {/* Schema and Index */}
-            {viewerTab === "schema" && !useCustomViewerQuery && <SchemaView onBack={() => setViewerTab("data")} />}
             {/* Query history */}
             {viewerTab === "history" && <HistoryView onReplay={replay} onOpen={remote.isVSCode ? openSQL : undefined} />}
 
-            {/* Table or query result */}
-            {viewerTab === "data" && <>
-                {tableLoading
-                    ? <div class="viewer-empty" role="status">{tableLoadFailed ? "Could not load tables. Use Refresh to try again." : "Loading tables…"}</div>
-                    : noTables
-                    ? <div class="viewer-empty" data-testid="empty-tables">
-                        <strong>This database has no tables</strong>
-                        <p>The MySQL user for this connection may not see any table in its default database.</p>
+            {/* Query result */}
+            {viewerTab === "query" && <>
+                {queryIsEmpty
+                    ? <div class="viewer-empty" data-testid="empty-query">
+                        <strong>Run a query to see results</strong>
+                        <p>Type a read-only SQL statement above, or pick one of the examples.</p>
                     </div>
-                    : queryIsEmpty
-                        ? <div class="viewer-empty" data-testid="empty-query">
-                            <strong>Run a query to see results</strong>
-                            <p>Type a read-only SQL statement above, or pick one of the examples.</p>
-                        </div>
-                        : <>
-                            {!useCustomViewerQuery && invalidQuery !== null && <p class="viewer-error" role="alert">{invalidQuery}</p>}
-                            <div ref={tableRef} class="relative w-max max-w-full pl-[var(--page-padding)] pr-[var(--page-padding)]">
-                                <Table />
-                            </div>
-                        </>}
+                    : <div class="relative w-max max-w-full pl-[var(--page-padding)] pr-[var(--page-padding)]">
+                        <Table />
+                    </div>}
             </>}
         </section>
 
@@ -369,7 +265,7 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
                 <Button secondary={true} onClick={() => { setPendingLeaveQuery(false); leaveQueryDialogRef.current?.close()
                     const target = pendingStructure.current
                     pendingStructure.current = undefined
-                    if (target) { setStructure(target) } else { setViewerQuery({ useCustomViewerQuery: false }).catch(console.error) } }} data-testid="query-dialog > keep-draft">Keep draft and go back</Button>
+                    if (target) { setStructure(target) } }} data-testid="query-dialog > keep-draft">Keep draft and open</Button>
             </div>
         </dialog>
 
@@ -380,24 +276,14 @@ const App = ({ initialTab, initialStructure }: { initialTab: "data" | "history",
     </>
 }
 
-const readTables = async () => {
-    const tableList = await getTableList()
-    const restored = remote.getState<string>("tableName")
-    const tableName = tableList.find(({ name }) => name === restored)?.name ?? tableList[0]?.name
-    return { tableList, tableName }
-}
-
 ;(async () => {
     await remote.downloadState()
     await useHistoryStore.getState().hydrate()
     const session = await remote.session().catch(() => undefined)
     if (session?.database) { useTableStore.setState({ sessionDatabase: session.database }) }
-    const initialTab = remote.isVSCode && session?.tab !== "table" ? "history" : "data"
-    if (initialTab === "data") {
-        const { tableList, tableName } = await readTables()
-        useTableStore.setState({ tableList })
-        await useTableStore.getState().setViewerQuery({ tableName })
-    }
+    // The workspace panel lands on History. The standalone development build has no database tree or
+    // native SQL editor, so it opens Custom query instead.
+    const initialTab = remote.isVSCode ? "history" : "query"
     render(<App initialTab={initialTab} initialStructure={session?.tab === "schema" ? session.tableName : undefined} />, document.body)
 })().catch((err) => {
     console.error(err)

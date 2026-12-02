@@ -2,25 +2,21 @@
 
 ## Purpose
 
-提供与编辑区分离的只读查询视图：用户可以在不修改数据库的前提下编写并执行 SELECT 查询，查看结果分页浏览，并在切换到表格模式时不丢失已写好的语句。
+在会话面板提供独立的只读查询视图。用户可以在不修改数据库的前提下编写并执行查询、分页查看结果，并在切换视图时保留草稿。
 
 ## Requirements
 
-### Requirement: 只读查询模式与表格模式互斥
+### Requirement: 自定义查询入口
 
-数据区 SHALL 在「表格」和「自定义查询」两种模式之间切换，同一时刻只显示其中一种内容；模式开关 SHALL 始终可见，并标出当前模式。进入查询模式时，表选择器、新增记录入口与可写的编辑面板 SHALL 隐藏，查询输入只保留只读查询框。
+会话面板 SHALL 提供 `Custom query` 和 `History`。用户通过 Database Explorer 打开表或视图的结构和数据。会话面板 SHALL NOT 提供独立的 `Table` 页签。
 
 #### Scenario: 进入查询模式
-- **WHEN** 用户从表格模式切换到自定义查询模式
-- **THEN** 数据区不再显示表格记录，改为显示查询编辑器，输入框获得焦点，可写编辑面板隐藏
-
-#### Scenario: 返回表格模式
-- **WHEN** 用户在查询模式下切回表格模式
-- **THEN** 数据区恢复显示当前表的记录，并保持原来的表、排序和筛选
+- **WHEN** 用户选择 `Custom query`
+- **THEN** 面板显示只读查询框，不显示旧的表选择器或 Data/Schema 子页签
 
 ### Requirement: 查询只在显式请求时执行
 
-查看器的查询 SHALL 仅在用户点击执行按钮或按下 Ctrl+Enter 时执行。编辑或失焦 SHALL NOT 触发查询。执行时 SHALL 接受末尾带分号的语句。菜单命令 SHALL 只把语句放入查询编辑器，不执行它。
+查看器的查询 SHALL 仅在用户点击执行按钮或按下 Ctrl+Enter 时执行。编辑或失焦 SHALL NOT 触发查询。执行时 SHALL 接受末尾带分号的语句。选择示例 SHALL 只填入查询框，不执行查询。
 
 #### Scenario: 编辑不触发执行
 - **WHEN** 用户修改查询文本后把焦点移到别处
@@ -34,9 +30,9 @@
 - **WHEN** 用户执行以分号结尾的 SELECT 语句
 - **THEN** 系统正常返回结果，不报语法错误
 
-#### Scenario: 菜单命令填入语句
-- **WHEN** 用户选择 Check Journal Mode 等会准备查询的菜单命令
-- **THEN** 系统切到查询模式并把语句放入编辑器，不执行，等待用户显式执行
+#### Scenario: 选择示例填入语句
+- **WHEN** 用户选择一个示例语句
+- **THEN** 系统将语句填入查询框，等待用户执行
 
 ### Requirement: 查询视图只读
 
@@ -64,27 +60,23 @@
 
 #### Scenario: 首次进入查询模式
 - **WHEN** 用户进入查询模式，且当前没有查询语句
-- **THEN** 数据区显示空状态与示例查询，而不是上一张表的数据
+- **THEN** 数据区显示空状态与示例查询
 
 ### Requirement: 未执行草稿的保护与保留
 
 离开查询模式时，如果输入内容与上次执行的语句不同，系统 SHALL 先征求确认。无论用户选择继续编辑还是离开，草稿 SHALL 保留，再次进入查询模式时可以继续编辑。
 
 #### Scenario: 取消离开
-- **WHEN** 存在未执行草稿，用户请求切回表格模式并在确认中选择继续编辑
+- **WHEN** 存在未执行草稿，用户从 Database Explorer 打开对象并在确认中选择继续编辑
 - **THEN** 系统停留在查询模式，输入内容不变
 
 #### Scenario: 保草稿离开
-- **WHEN** 存在未执行草稿，用户选择保留草稿并返回表格
-- **THEN** 系统显示表格记录；再次进入查询模式时输入内容仍在
+- **WHEN** 用户确认保留草稿并打开对象
+- **THEN** 系统显示对象的结构和数据。返回查询视图后仍可编辑草稿
 
 ### Requirement: 查询入口的职责区分
 
-只读查询 SHALL 只通过模式开关或历史记录重放进入；可写 SQL SHALL 只通过 SQL Editor 进入。表操作菜单 SHALL NOT 提供与只读查询同名可写的入口。
-
-#### Scenario: 表操作菜单
-- **WHEN** 用户打开 More actions 菜单
-- **THEN** 菜单包含 Schema、Refresh、Copy Table Name 与 Describe Columns，不包含可写的 Custom Query 入口
+会话面板 SHALL 提供 `Custom query`。历史重放使用同一只读策略。
 
 #### Scenario: 从历史重放
 - **WHEN** 用户在 `History` 页签点击一条历史条目
@@ -92,7 +84,7 @@
 
 ### Requirement: 结果标识只读
 
-查询模式下，数据区 SHALL 标明结果为只读，使只读结果与可直接编辑的表格数据可以区分。
+查询模式下，数据区 SHALL 标明结果为只读。
 
 #### Scenario: 查询结果标记
 - **WHEN** 用户执行查询并查看结果
@@ -100,7 +92,7 @@
 
 ### Requirement: 转到 SQL 编辑器
 
-查询模式 SHALL 在 VS Code 环境中提供 Open in SQL Editor 操作，把当前表的名称与查询框中的文本作为草稿交给 SQL 编辑器；SQL 文档 SHALL 用该草稿替代默认的 `SELECT * FROM` 语句。草稿为空时 SHALL 仍使用默认语句。非 VS Code 环境 SHALL 不显示该操作。
+查询模式 SHALL 在 VS Code 环境提供 Open in SQL Editor，并以查询框中的文本作为 SQL 草稿。非 VS Code 环境 SHALL NOT 显示该操作。
 
 #### Scenario: 带草稿打开
 - **WHEN** 用户在查询框中写好语句并点击 Open in SQL Editor
@@ -108,4 +100,4 @@
 
 #### Scenario: 空草稿
 - **WHEN** 查询框为空时点击 Open in SQL Editor
-- **THEN** SQL 文档使用默认的 `SELECT * FROM` 语句，表名按 MySQL 标识符引用规则加反引号
+- **THEN** SQL 编辑器打开当前会话的 SQL 文档，不填入表名或查询草稿

@@ -34,7 +34,7 @@
 
 结果面板 SHALL 完整显示当前页签**实际执行**的语句：命名参数 SHALL 替换为其字面值，注释 SHALL 移除，其余换行与缩进 SHALL 保留。该语句 SHALL 自动折行，SHALL NOT 截断、遮挡或需要单独滚动才能看全。该区域 SHALL 提供复制 SQL 的操作，复制的 SHALL 是同一份已填充的语句。结果面板 SHALL 标明行数、耗时与所属会话，并 SHALL 提供复制为 CSV、复制为 JSON 与关闭操作。
 
-一次结果 SHALL 有上限：语句没有顶层 `LIMIT` 时 SHALL 最多读取 500 行，单个单元格 SHALL 最多保留 655,360 字符。任一上限生效时页脚 SHALL 说明是哪一条、生效值是多少，并 SHALL NOT 把已读取行数当作完整行数呈现。被截断的单元格 SHALL 提示改用 `SUBSTRING()` 或表浏览器读取完整值。语句自带 `LIMIT` 时 SHALL NOT 追加或改写上限。
+一次结果 SHALL 有上限：语句没有顶层 `LIMIT` 时 SHALL 最多读取 500 行，单个单元格 SHALL 最多保留 655,360 字符。任一上限生效时页脚 SHALL 说明是哪一条、生效值是多少，并 SHALL NOT 把已读取行数当作完整行数呈现。被截断的单元格 SHALL 提示用 `SUBSTRING()` 分段读取。语句自带 `LIMIT` 时 SHALL NOT 追加或改写上限。
 
 #### Scenario: 复制结果
 - **WHEN** 用户在结果面板选择复制为 CSV 或 JSON

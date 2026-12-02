@@ -9,12 +9,9 @@ changed.
 
 ## What it does
 
-- Browse the tables and views of one database, 10 records per page. Long text and JSON columns are
-  read as a 1024-character prefix, so a page stays small; the whole value is fetched when you open
-  a cell or a row snapshot.
-- Sort by any column and filter across all columns. The database does the work, so both apply to the
-  whole result and not only to the visible page.
-- Inspect a table: its columns, its indexes and its `CREATE TABLE` statement.
+- Select a table or view in Database Explorer to open its Schema page. The Data section shows 10 records per page.
+- Copy or open a cell to read its full text or JSON value. The grid shows a short preview.
+- Inspect columns, indexes, and the `CREATE TABLE` or `CREATE VIEW` statement.
 - Run `SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN`, `TABLE` and `VALUES` in the viewer or in a SQL document
   with `Ctrl+Enter`.
 - Open a read-only JSON snapshot of a row in an editor tab.
@@ -35,7 +32,7 @@ Select **MySQL Viewer** in the Activity Bar. Select a connection at the top of t
 If the connection is offline, select **Connect** to open its database.
 
 - Use **Filter tables** to find a table or view in the selected database.
-- Select a table or view to open its structure in the editor. The structure shows fields and indexes.
+- Select a table or view to see its Data, Columns, and Indexes in the editor.
 - Use **Refresh** to update the list after a schema change.
 - Use **Disconnect** to close the selected session and its SSH tunnel.
 
@@ -79,7 +76,8 @@ in the notebook editor, outside the `.sql` file.
 In VS Code, **Connect to MySQL** opens **Recent queries** for the selected connection. Successful
 queries from **SQL Editor**, **SQL Notebook**, and **Custom query** appear there with their execution
 time, duration, and row count. Select a query to preview it. Select **Open in SQL Editor** to edit
-or run it manually. The **Table** tab opens the table browser, and **SQL Editor** starts a new draft.
+or run it manually. Use **Custom query** for an in-panel query. Use **SQL Editor** for a new draft.
+Use **Show Query History** to reopen the panel for an active connection.
 
 - In the standalone web viewer, **History** records successful `Custom query` statements and clicking
   an entry runs it again in that viewer.

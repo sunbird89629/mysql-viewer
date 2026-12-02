@@ -59,7 +59,7 @@
 
 ### Requirement: History 页签浏览
 
-查看器 SHALL 提供顶层页签 `Table`、`Custom query`、`History`；`History` SHALL NOT 是数据区的子页签，SHALL 在两种数据模式下都可进入。该页签 SHALL 按时间倒序列出条目，每条显示语句摘要（单行、超长截断）、所属数据库、执行时间、耗时与行数。打开 `History` 时 SHALL 隐藏查询框与数据区元信息。该页签 SHALL 提供按文本筛选、键盘选择（上下移动、Enter 重放、Delete 删除），且 SHALL 在没有条目时显示空状态。
+查看器 SHALL 提供顶层页签 `Custom query` 和 `History`。`History` SHALL NOT 是数据区的子页签。该页签 SHALL 按时间倒序列出条目，每条显示语句摘要（单行、超长截断）、所属数据库、执行时间、耗时与行数。打开 `History` 时 SHALL 隐藏查询框与数据区元信息。该页签 SHALL 提供按文本筛选、键盘选择（上下移动、Enter 重放、Delete 删除），且 SHALL 在没有条目时显示空状态。
 
 #### Scenario: 查看列表
 - **WHEN** 用户打开 `History` 页签

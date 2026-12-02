@@ -51,7 +51,7 @@ export const onKeydown = async (ev: KeyboardEvent) => {
             if (key("Escape")) { ev.preventDefault(); (ev.target as HTMLElement).blur() }
             return
         }
-        if (selection === null || useTableStore.getState().useCustomViewerQuery) { return }
+        if (selection === null) { return }
         if (key("Escape")) {
             ev.preventDefault()
             useTableStore.setState({ selectedCell: null })
@@ -63,7 +63,7 @@ export const onKeydown = async (ev: KeyboardEvent) => {
             const record = viewer.records[selection.row] ?? {}
             if (selection.column in record) {
                 ev.preventDefault()
-                void openValueSnapshot(record[selection.column] ?? null, selection.column, selection.row, record)
+                void openValueSnapshot(record[selection.column] ?? null, selection.column, selection.row)
             }
             return
         }

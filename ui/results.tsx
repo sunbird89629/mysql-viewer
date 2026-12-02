@@ -38,7 +38,7 @@ const notesOf = (tab: ResultTab): string => [
     tab.rowLimited
         ? `The statement has no LIMIT, so the run stopped after ${tab.rows.length} rows.`
         : tab.total > tab.rows.length ? `Showing the first ${tab.rows.length} of ${tab.total} rows.` : "",
-    tab.shortened ? `A value longer than ${RESULT_CELL_LIMIT} characters was cut; read it with SUBSTRING() or in the table browser.` : "",
+    tab.shortened ? `A value longer than ${RESULT_CELL_LIMIT} characters was cut; read it with SUBSTRING().` : "",
 ].filter((note) => note !== "").join(" ")
 
 const App = () => {

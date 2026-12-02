@@ -6,20 +6,13 @@ import * as metadata from "../shared/mysql-metadata"
 import { escapeIdentifier } from "../shared/mysql-metadata"
 import type { ColumnInfo } from "../shared/mysql-metadata"
 export { escapeIdentifier }
-export type { TableListItem, ColumnInfo, IndexInfo } from "../shared/mysql-metadata"
+export type { ColumnInfo, IndexInfo } from "../shared/mysql-metadata"
 
 export const identList = (names: readonly string[]) => names.map(escapeIdentifier).join(", ")
 const reader = (opts: remote.PostOptions): metadata.MetadataQuery => (sql, params) => remote.query(sql, params, opts)
-export const getTableList = (opts: remote.PostOptions = {}) => metadata.getTableList(reader(opts))
 export const getColumns = (name: string, opts: remote.PostOptions = {}) => metadata.getColumns(name, reader(opts))
 export const getIndexes = (name: string, opts: remote.PostOptions = {}) => metadata.getIndexes(name, reader(opts))
 export const getTableSchema = (name: string, opts: remote.PostOptions = {}) => metadata.getTableSchema(name, reader(opts))
-
-/** The single column that identifies a row, or `null` when the table has no single-column primary key. */
-export const rowKeyColumn = (columns: readonly ColumnInfo[]): string | null => {
-    const primary = columns.filter((column) => column.primaryKey)
-    return primary.length === 1 ? primary[0]!.name : null
-}
 
 /**
  * Long text and JSON columns are read as a prefix only. A page of 10 rows of `longtext` can easily
@@ -33,24 +26,6 @@ export const isPreviewed = (column: Previewable) => /text|json/i.test(column.typ
 export const selectExpression = (column: Previewable, previewChars = PREVIEW_CHARS): string =>
     isPreviewed(column) ? `LEFT(${escapeIdentifier(column.name)}, ${previewChars}) AS ${escapeIdentifier(column.name)}` : escapeIdentifier(column.name)
 
-/** Reads one full value for the snapshot, addressed by the row key when there is one. */
-export const fullValueSQL = (opts: {
-    subquery: string
-    column: string
-    filterSQL: string
-    order: string
-    rowKey: string | null
-}): string => {
-    const column = `${escapeIdentifier(opts.column)} AS value`
-    if (opts.rowKey !== null) {
-        const conditions = opts.filterSQL === "" ? `${escapeIdentifier(opts.rowKey)} = ?` : `${opts.filterSQL} AND ${escapeIdentifier(opts.rowKey)} = ?`
-        return `SELECT ${column} FROM ${opts.subquery} WHERE ${conditions} LIMIT 1`
-    }
-    // No row key: the page query itself is reproduced with an absolute offset.
-    const where = opts.filterSQL === "" ? "" : ` WHERE ${opts.filterSQL}`
-    return `SELECT ${column} FROM ${opts.subquery}${where}${opts.order} LIMIT 1 OFFSET ?`
-}
-
 /** Escapes a filter term for `LIKE`, where backslash is the default escape character. */
 const escapeLike = (term: string) => term.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")
 
@@ -62,10 +37,9 @@ export const filterClause = (columns: readonly ColumnInfo[], term: string): { sq
     return { sql, params: columns.map(() => `%${escapeLike(trimmed)}%`) }
 }
 
-/** `ORDER BY` for the requested column, keeping the row key as the tie breaker. */
-export const orderClause = (sort: { column: string, direction: "asc" | "desc" } | null, columns: readonly ColumnInfo[], rowKey: string | null): string => {
-    if (sort === null) { return rowKey === null ? "" : ` ORDER BY ${escapeIdentifier(rowKey)}` }
-    if (!columns.some((column) => column.name === sort.column)) { return rowKey === null ? "" : ` ORDER BY ${escapeIdentifier(rowKey)}` }
-    const tieBreaker = rowKey !== null && sort.column !== rowKey ? `, ${escapeIdentifier(rowKey)}` : ""
-    return ` ORDER BY ${escapeIdentifier(sort.column)} ${sort.direction === "desc" ? "DESC" : "ASC"}${tieBreaker}`
+/** `ORDER BY` for the requested column. */
+export const orderClause = (sort: { column: string, direction: "asc" | "desc" } | null, columns: readonly ColumnInfo[]): string => {
+    if (sort === null) { return "" }
+    if (!columns.some((column) => column.name === sort.column)) { return "" }
+    return ` ORDER BY ${escapeIdentifier(sort.column)} ${sort.direction === "desc" ? "DESC" : "ASC"}`
 }

@@ -1,7 +1,7 @@
 {
   "name": "mysql-viewer",
   "displayName": "MySQL Viewer",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Browse MySQL databases read-only, like a spreadsheet.",
   "main": "extension.js",
   "publisher": "sunbird",
@@ -27,6 +27,7 @@
   "activationEvents": [
     "onCommand:sqlite3-editor.connectMySql",
     "onCommand:sqlite3-editor.disconnectMySql",
+    "onCommand:sqlite3-editor.showQueryHistory",
     "onCommand:sqlite3-editor.showBrowser",
     "onCommand:sqlite3-editor.copyValue",
     "onView:sqlite3-editor.databaseExplorer",
@@ -86,8 +87,8 @@
         "category": "MySQL Viewer"
       },
       {
-        "command": "sqlite3-editor.showBrowser",
-        "title": "Show Table Browser",
+        "command": "sqlite3-editor.showQueryHistory",
+        "title": "Show Query History",
         "category": "MySQL Viewer"
       },
       {

@@ -191,7 +191,7 @@ test('Escape clears the filter first, then discards', async ({ page }) => {
     await expect(page.getByTestId('column-picker')).toHaveCount(0)
 })
 
-test('the picker closes on an outside click and after a table change', async ({ page }) => {
+test('the picker closes on an outside click', async ({ page }) => {
     await seedColumns(page)
     const trigger = page.getByTestId('column-picker-trigger')
     const popover = page.getByTestId('column-picker')
@@ -203,12 +203,6 @@ test('the picker closes on an outside click and after a table change', async ({ 
     await expect(popover).toBeVisible()
     // Clicking outside closes it.
     await page.getByTestId('row-count').click()
-    await expect(popover).toHaveCount(0)
-
-    await trigger.click()
-    await expect(popover).toBeVisible()
-    await page.getByTestId('mode-query').click()
-    await page.getByTestId('mode-table').click()
     await expect(popover).toHaveCount(0)
 })
 

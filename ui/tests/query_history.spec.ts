@@ -3,11 +3,8 @@ import { gotoApp, seed } from './helpers'
 
 /** The development server keeps the workspace state between tests, so each test starts empty. */
 const resetHistory = async (page: import('@playwright/test').Page) => {
-    await page.evaluate(async () => {
-        const remote = await (new Function('return import("/remote.ts")'))()
-        await remote.setState("queryHistory", [])
-        ;(window as any).useHistoryStore.getState().hydrate()
-    })
+    await page.evaluate(() => { (window as any).useHistoryStore.getState().clear() })
+    await waitForPersisted(page, 0)
 }
 
 const seedQueryTable = async (page: import('@playwright/test').Page) => {

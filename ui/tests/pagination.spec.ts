@@ -32,7 +32,6 @@ test('fixed pages, boundaries and data source changes', async ({ page }) => {
     await expect(pageInput).toHaveValue('3')
 
     // Switching the data source returns to the first page.
-    await page.getByTestId('mode-query').click()
     await page.getByTestId('custom-query-input').fill('SELECT * FROM pagination_test WHERE id <= 3')
     await page.getByTestId('run-query').click()
     await expect(pageInput).toHaveValue('1')

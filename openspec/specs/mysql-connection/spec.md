@@ -31,7 +31,7 @@
 
 #### Scenario: 连接成功
 - **WHEN** 用户选择一个可连通的连接
-- **THEN** 打开会话面板，显示该数据库的表清单
+- **THEN** 会话面板显示查询历史。Database Explorer 显示该数据库的表和视图
 
 #### Scenario: 凭据错误
 - **WHEN** 密码错误，服务器拒绝认证
@@ -55,18 +55,18 @@ MySQL 会话 SHALL 从 `information_schema` 展示当前数据库的表与视图
 
 #### Scenario: 表清单
 - **WHEN** 会话连接到含 3 张表和 1 个视图的数据库
-- **THEN** 表选择器列出这 4 个对象并区分表与视图
+- **THEN** Database Explorer 列出这 4 个对象并区分表与视图
 
 #### Scenario: 列定义
-- **WHEN** 用户选择一张表
-- **THEN** 数据区按列名、类型、可空性和默认值展示该表的列
+- **WHEN** 用户在 Database Explorer 选择一张表
+- **THEN** Schema 页按列名、类型、可空性和默认值展示该表的列
 
 ### Requirement: 只读会话中的数据浏览
 
-MySQL 会话的数据区 SHALL 支持分页、按列排序与关键字筛选，且这些操作 SHALL 由数据库执行并作用于完整结果。每页记录数与既有实现保持一致。
+`Custom query` 的数据区 SHALL 支持分页、按列排序与关键字筛选。这些操作 SHALL 由数据库执行并作用于完整结果。Database Explorer 的 Schema 页 SHALL 提供独立的数据分页。
 
 #### Scenario: 跨页浏览
-- **WHEN** 表中有 23 条记录，用户浏览到第 3 页
+- **WHEN** `Custom query` 返回 23 条记录，用户浏览到第 3 页
 - **THEN** 第 3 页显示第 21 至 23 条记录，页码显示 3 / 3
 
 #### Scenario: 跨页排序与筛选
@@ -210,15 +210,15 @@ SQL 文档 SHALL 支持两层命名参数声明：`-- global params:` 声明整�
 
 ### Requirement: 会话与面板分离
 
-会话（数据库连接）SHALL NOT 依赖浏览面板的存在：关闭浏览面板 SHALL 只关闭该视图，连接、该会话的 SQL 文档与结果面板 SHALL 继续可用。扩展 SHALL 提供 `Show Table Browser` 命令重新打开已关闭的浏览面板，并 SHALL 提供 `Disconnect` 命令显式结束会话；只有 `Disconnect` 或窗口关闭 SHALL 关闭连接。
+会话（数据库连接）SHALL NOT 依赖浏览面板的存在：关闭浏览面板 SHALL 只关闭该视图，连接、该会话的 SQL 文档与结果面板 SHALL 继续可用。扩展 SHALL 允许用户从命令面板重新打开会话的查询历史，并 SHALL 提供 `Disconnect` 命令显式结束会话；只有 `Disconnect` 或窗口关闭 SHALL 关闭连接。
 
 #### Scenario: 关掉浏览面板后继续用 SQL
 - **WHEN** 用户关闭浏览面板，然后在同一会话的 SQL 文档里点 Run
 - **THEN** 语句照常执行，结果出现在结果面板
 
 #### Scenario: 重新打开浏览面板
-- **WHEN** 用户执行 `Show Table Browser` 并选择该会话
-- **THEN** 浏览面板重新出现，仍然连着原来的连接，不需要重新认证
+- **WHEN** 用户通过命令面板打开已连接会话的查询历史
+- **THEN** 会话面板显示 `History`，仍然使用原来的连接，无需重新认证
 
 #### Scenario: 显式断开
 - **WHEN** 用户执行 `Disconnect` 并选择该会话

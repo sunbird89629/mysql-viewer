@@ -3,20 +3,12 @@ import { escapeIdentifier, getColumns, getIndexes, getTableSchema, identList, is
 import type { ColumnInfo, IndexInfo } from "./dialect"
 import * as remote from "./remote"
 import type { MySqlValue } from "./remote"
-import { CellValue, cellText, useTableStore } from "./table"
+import { CellValue, cellText } from "./table"
 import Prism from "prismjs"
 import "prismjs/components/prism-sql"
 
 /** Read-only structure view: the column list, the indexes and the CREATE TABLE statement. */
-export const SchemaView = ({ onBack }: { onBack: () => void }) => {
-    const schema = useTableStore((s) => s.tableSchema)
-    const indexList = useTableStore((s) => s.indexList)
-    const columns = useTableStore((s) => s.columns)
-    const tableName = useTableStore((s) => s.tableName)
-    return <StructureView {...{ tableName, schema, indexList, columns, onBack }} />
-}
-
-type Model = { tableName?: string, columns: ColumnInfo[], schema: string | null | undefined, indexList: IndexInfo[] }
+type Model = { tableName: string, columns: ColumnInfo[], schema: string | null | undefined, indexList: IndexInfo[] }
 
 /** This route never changes the data grid or its query draft. */
 export const ExplorerSchema = ({ name, onBack }: { name: string, onBack(): void }) => {
@@ -32,9 +24,9 @@ export const ExplorerSchema = ({ name, onBack }: { name: string, onBack(): void 
             }).catch(err => { if (current) { fail(err.message) } })
         return () => { current = false }
     }, [name, attempt])
-    return model ? <StructureView {...model} onBack={onBack} external /> : <section class="schema-view">
+    return model ? <StructureView {...model} onBack={onBack} /> : <section class="schema-view">
         <h2>{name}</h2>{error ? <p role="alert">{error} <button onClick={() => retry(attempt + 1)}>Retry</button></p> : <p role="status">Loading structure…</p>}
-        <button onClick={onBack}>Back to browser</button>
+        <button onClick={onBack}>Back to viewer</button>
     </section>
 }
 
@@ -72,7 +64,7 @@ const numericType = /^(?:tinyint|smallint|mediumint|int|integer|bigint|decimal|n
 
 /**
  * The read-only Data area of an Explorer structure page. It owns its page, selection and errors, so
- * browsing rows never changes the table browser, its query draft or its result panel.
+ * browsing rows never changes the viewer's query draft or its result panel.
  */
 const SchemaData = ({ name, columns }: { name: string, columns: ColumnInfo[] }) => {
     const [page, setPage] = useState(1)
@@ -269,7 +261,7 @@ const indexKind = (index: IndexInfo) => {
     return index.kind === "BTREE" ? constraint : `${constraint} · ${index.kind}`
 }
 
-const StructureView = ({ tableName, schema, indexList, columns, external, onBack }: Model & { external?: boolean, onBack(): void }) => {
+const StructureView = ({ tableName, schema, indexList, columns, onBack }: Model & { onBack(): void }) => {
     const [wrap, setWrap] = useState(true)
     const [open, setOpen] = useState(false)
     const [copyStatus, setCopyStatus] = useState("")
@@ -290,11 +282,10 @@ const StructureView = ({ tableName, schema, indexList, columns, external, onBack
     return <section class="schema-view" data-testid="schema-view">
         <header class="schema-titlebar">
             <h2 class="schema-title" data-testid="schema-title"><strong>{tableName ?? "Table"}</strong><span class="schema-sep" aria-hidden="true">/</span><span class="schema-tail">Schema</span></h2>
-            <button type="button" class="schema-back" onClick={onBack}><span class="schema-back-arrow" aria-hidden="true">←</span><span>{external ? "Back to browser" : "Back to data"}</span></button>
+            <button type="button" class="schema-back" onClick={onBack}><span class="schema-back-arrow" aria-hidden="true">←</span><span>Back to viewer</span></button>
         </header>
 
-        {/* Only the Explorer route browses rows; the table browser keeps its own data grid. */}
-        {external && tableName !== undefined && <SchemaData key={tableName} name={tableName} columns={columns} />}
+        <SchemaData key={tableName} name={tableName} columns={columns} />
 
         <section class="schema-section">
             <div class="schema-section-head"><h3>Columns</h3><span class="schema-count">{columns.length}</span></div>

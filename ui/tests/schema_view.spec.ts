@@ -31,9 +31,20 @@ const seedSchemaFixture = async (page: Page, tableName: 'schema_test' | 'view' =
     await exec(page, 'CREATE VIEW `schema_explorer_view` AS SELECT `id`, `value` FROM `' + tableName + '`')
 }
 
+/**
+ * Opens the structure view the way the Explorer does: the extension host answers `/session` with the
+ * schema route and the object name. The legacy Table mode's Schema tab is gone.
+ */
 const openSchema = async (page: Page, tableName?: 'view') => {
     await seedSchemaFixture(page, tableName)
-    await page.getByTestId('schema-button').click()
+    const name = tableName ?? 'schema_test'
+    const session = await sessionReply(page, { tab: 'schema', tableName: name })
+    await page.route('http://localhost:8080/session', route => route.fulfill({
+        status: 200,
+        contentType: 'application/octet-stream',
+        body: session,
+    }))
+    await page.goto(APP_ORIGIN + '/')
     await expect(page.getByTestId('schema-view')).toBeVisible()
 }
 
@@ -48,10 +59,14 @@ test('the schema view is one flat surface with columns, indexes and collapsed SQ
     const title = page.getByTestId('schema-title')
     await expect(title).toContainText('schema_test')
     await expect(title).toContainText('Schema')
-    const back = page.getByRole('button', { name: 'Back to data' })
+    const back = page.getByRole('button', { name: 'Back to viewer' })
     const [titleBox, backBox] = await Promise.all([title.boundingBox(), back.boundingBox()])
     expect(backBox!.x).toBeGreaterThan(titleBox!.x + titleBox!.width)
     expect(Math.abs(backBox!.y - titleBox!.y)).toBeLessThan(20)
+
+    // The Explorer route keeps its Data grid above the structure sections.
+    await expect(page.getByTestId('schema-data')).toBeVisible()
+    await expect(page.getByRole('table', { name: 'Data', exact: true })).toBeVisible()
 
     // Columns come from information_schema, so types and keys match the server.
     const columnsTable = page.getByRole('table', { name: 'Columns' })
@@ -79,9 +94,10 @@ test('the schema view is one flat surface with columns, indexes and collapsed SQ
     await expect(fulltext).toContainText('payload')
     await expect(fulltext).toContainText('Index · FULLTEXT')
 
-    // The surface is flat: no bordered or tinted card around each section.
+    // The surface is flat: no bordered or tinted card around each section. The Explorer route adds
+    // the Data section first, so the four sections are Data, Columns, Indexes and the SQL definition.
     const sections = page.locator('[data-testid="schema-view"] .schema-section')
-    await expect(sections).toHaveCount(3)
+    await expect(sections).toHaveCount(4)
     const surfaces = await sections.evaluateAll(elements => elements.map(element => {
         const style = getComputedStyle(element)
         return { background: style.backgroundColor, radius: style.borderTopLeftRadius, border: style.borderTopWidth }
@@ -89,6 +105,7 @@ test('the schema view is one flat surface with columns, indexes and collapsed SQ
     expect(surfaces.every(({ background, radius }) => background === 'rgba(0, 0, 0, 0)' && radius === '0px')).toBe(true)
     expect(surfaces[1]!.border).toBe('1px')
     expect(surfaces[2]!.border).toBe('1px')
+    expect(surfaces[3]!.border).toBe('1px')
 
     // SQL starts collapsed, but Copy SQL is available and leaves the section collapsed.
     const sql = page.getByTestId('schema-sql')
@@ -124,8 +141,13 @@ test('the schema view is one flat surface with columns, indexes and collapsed SQ
     // The index list is read-only: no delete action exists.
     await expect(page.getByRole('button', { name: 'Delete…' })).toHaveCount(0)
 
+    // Leaving the Explorer route returns to the standalone viewer's default route, Custom query.
+    // This page is a development build (no VS Code API), so History is not the landing route here.
     await back.click()
-    await expect(page.getByTestId('viewer-table')).toBeVisible()
+    await expect(page.getByTestId('schema-view')).toHaveCount(0)
+    await expect(page.getByTestId('mode-query')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('empty-query')).toBeVisible()
+    await expect(page.getByTestId('mode-table')).toHaveCount(0)
 })
 
 test('a narrow panel scrolls only the columns table, with the keyboard', async ({ page }) => {
@@ -152,11 +174,11 @@ test('a narrow panel scrolls only the columns table, with the keyboard', async (
     await expect.poll(() => region.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
 
     // The Back action still sits on the single title row.
-    const [titleBox, backBox] = await Promise.all([page.getByTestId('schema-title').boundingBox(), page.getByRole('button', { name: 'Back to data' }).boundingBox()])
+    const [titleBox, backBox] = await Promise.all([page.getByTestId('schema-title').boundingBox(), page.getByRole('button', { name: 'Back to viewer' }).boundingBox()])
     expect(Math.abs(backBox!.y - titleBox!.y)).toBeLessThan(20)
 })
 
-test('the Explorer route opens the same structure view and returns to the browser', async ({ page, context }) => {
+test('the Explorer route opens the same structure view and returns to the viewer', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: APP_ORIGIN })
     await gotoApp(page)
     await seedSchemaFixture(page)
@@ -185,7 +207,9 @@ test('the Explorer route opens the same structure view and returns to the browse
     await page.getByRole('button', { name: 'Copy SQL' }).click()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('VIEW `schema_explorer_view`')
 
-    await page.getByRole('button', { name: 'Back to browser' }).click()
-    await expect(page.getByTestId('mode-table')).toBeVisible()
+    await page.getByRole('button', { name: 'Back to viewer' }).click()
+    await expect(page.getByTestId('mode-query')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('empty-query')).toBeVisible()
     await expect(page.getByTestId('schema-view')).toHaveCount(0)
+    await expect(page.getByTestId('mode-table')).toHaveCount(0)
 })

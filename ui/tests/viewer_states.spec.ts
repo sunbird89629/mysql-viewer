@@ -23,7 +23,6 @@ test('loading state shows progress and blocks pagination', async ({ page }) => {
 
 test('a failed query marks the rows as the previous result', async ({ page }) => {
     await seedStates(page)
-    await page.getByTestId('mode-query').click()
     await page.getByTestId('custom-query-input').fill('SELECT id FROM viewer_states_test')
     await page.getByTestId('run-query').click()
     await expect(page.getByTestId('row-count')).toHaveText('12 rows')
@@ -62,15 +61,4 @@ test('refresh picks up rows written by another client', async ({ page }) => {
     await expect(page.getByTestId('row-count')).toHaveText('12 rows')
     await page.getByTestId('refresh').click()
     await expect(page.getByTestId('row-count')).toHaveText('13 rows')
-})
-
-test('the query mode can be seeded from the more actions menu without running', async ({ page }) => {
-    await seedStates(page)
-    await page.getByText('More actions').click()
-    await page.getByRole('button', { name: 'Describe Columns in Query Mode', exact: true }).click()
-    await expect(page.getByTestId('mode-query')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByTestId('custom-query-input')).toHaveValue(/information_schema\.COLUMNS/)
-    // Nothing ran yet: the data area is still empty for this mode.
-    await expect(page.getByTestId('empty-query')).toBeVisible()
-    await expect(page.getByTestId('viewer-table')).toHaveCount(0)
 })
