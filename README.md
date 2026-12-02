@@ -19,7 +19,7 @@ changed.
   with `Ctrl+Enter`.
 - Open a read-only JSON snapshot of a row in an editor tab.
 - Results are bounded: a statement without its own `LIMIT` is read as at most 500 rows, and one cell
-  keeps at most 8,192 characters. The panel says when either limit applied, so a short result is
+  keeps at most 65,536 characters. The panel says when either limit applied, so a short result is
   never mistaken for a complete one. Add a `LIMIT`, a narrower filter or `SUBSTRING()` for more.
 
 Every statement the extension sends is checked twice: an allow list on the client, and a read-only

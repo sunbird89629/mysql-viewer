@@ -192,7 +192,7 @@ test('copying takes the selected cell, not the text the grid draws', async ({ pa
 
 test('a cell the host had to cut says so, and the footer explains a bounded result', async ({ page }) => {
     await openPanel(page)
-    const cut = "x".repeat(8_192)
+    const cut = "x".repeat(65_536)
     await page.evaluate((value) => {
         window.postMessage({
             type: "sqlite3-editor-results",
@@ -206,9 +206,9 @@ test('a cell the host had to cut says so, and the footer explains a bounded resu
         }, "*")
     }, cut)
 
-    // The cell is drawn as a preview and marked as cut, because the host kept only 8,192 characters.
+    // The cell is drawn as a preview and marked as cut, because the host kept only 65,536 characters.
     const cell = page.locator("tbody td").first()
-    await expect(cell).toContainText("cut at 8192 characters")
+    await expect(cell).toContainText("cut at 65536 characters")
     // The footer names both limits instead of presenting 501 as the row count.
     const foot = page.getByTestId("result-foot")
     await expect(foot).toContainText("no LIMIT")

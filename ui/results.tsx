@@ -17,7 +17,7 @@ const post = (message: unknown) => vscode?.postMessage(message)
 const display = (value: string) => value === "" ? "\u00a0" : value
 
 /**
- * What a cell draws. The grid keeps at most 8,192 characters per cell, and drawing all of them for
+ * What a cell draws. The grid keeps at most 65,536 characters per cell, and drawing all of them for
  * every row of a wide result is what makes a panel slow, so the text itself is cut at 512. The
  * marker only claims a cut when the host really cut the value.
  */
