@@ -33,7 +33,7 @@ export const RESULT_ROW_LIMIT = 500
  * 500 rows of `longtext` would be large enough to freeze it; the viewer reads long values as a
  * prefix too, for the same reason.
  */
-export const RESULT_CELL_LIMIT = 65_536
+export const RESULT_CELL_LIMIT = 655_360
 
 /** Keeps one cell inside the payload budget, reporting whether it was cut. */
 export const shortenCell = (value: string, limit = RESULT_CELL_LIMIT): { text: string, shortened: boolean } =>

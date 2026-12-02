@@ -1,6 +1,6 @@
 // Run with `npm test` in vscode/: checks the results tab model.
 const assert = require('assert')
-const { addTab, closeTab, replaceTab, tabLabel, statementSummary, resultFragment, RESULT_TAB_LIMIT } = require('./.tmp/results-tabs.cjs')
+const { addTab, closeTab, replaceTab, tabLabel, statementSummary, resultFragment, shortenCell, RESULT_TAB_LIMIT, RESULT_CELL_LIMIT } = require('./.tmp/results-tabs.cjs')
 
 const tab = (id) => ({ id, sql: `SELECT ${id}`, columns: ['a'], rows: [['1']], total: 1, durationMs: 1 })
 
@@ -73,6 +73,18 @@ assert.strictEqual(statementSummary('x'.repeat(100)).length, 72)
     assert.ok(resultFragment('SELECT ' + 'a'.repeat(200)).endsWith('…'))
     // Comments never reach the fragment.
     assert.strictEqual(resultFragment(['-- pick one', 'SELECT * FROM t WHERE a = 1'].join('\n')), 'WHERE a = 1')
+}
+
+// A cell keeps at most RESULT_CELL_LIMIT characters, which is the only place the host caps a value.
+assert.strictEqual(RESULT_CELL_LIMIT, 655_360)
+{
+    const atLimit = shortenCell('x'.repeat(RESULT_CELL_LIMIT))
+    assert.strictEqual(atLimit.shortened, false, 'a cell exactly at the limit is whole')
+    assert.strictEqual(atLimit.text.length, RESULT_CELL_LIMIT)
+    const overLimit = shortenCell('x'.repeat(RESULT_CELL_LIMIT + 1))
+    assert.strictEqual(overLimit.shortened, true, 'one character past the limit is cut')
+    assert.strictEqual(overLimit.text.length, RESULT_CELL_LIMIT)
+    assert.strictEqual(overLimit.text, atLimit.text, 'the cut keeps the same prefix')
 }
 
 console.log('results-tabs: all assertions passed')
