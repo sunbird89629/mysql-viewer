@@ -159,6 +159,14 @@ export const activate = (context: vscode.ExtensionContext) => {
                     openSnapshot(content, [table, row, column].filter(Boolean).join(" · "))
                     res.send(packr.pack(null))
                     break
+                } case "/copyCellText": {
+                    const request = unpackr.unpack(body) as { text?: unknown } | null
+                    if (typeof request?.text !== "string") { res.status(400).send("Invalid cell text"); break }
+                    void vscode.env.clipboard.writeText(request.text).then(
+                        () => res.send(packr.pack(null)),
+                        (err: unknown) => res.status(400).send(err instanceof Error ? err.message : String(err)),
+                    )
+                    break
                 } case "/viewerReady": {
                     void panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: session.landingTab, tableName: session.targetTable })
                     res.send(packr.pack(null))

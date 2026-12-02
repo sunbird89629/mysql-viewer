@@ -14,6 +14,7 @@ export const openNativeQuery = (tableName: string | undefined, prefill?: string)
 export const openRowInEditor = (content: string, table: string | undefined, row: string) => post("/openRowInEditor", { content, column: "record", table, row })
 /** Opens a read-only snapshot of one cell value in the VS Code editor. */
 export const openCellInEditor = (content: string, column: string, table: string | undefined, row: string) => post("/openCellInEditor", { content, column, table, row })
+export const copyCellText = (text: string) => isVSCode ? post("/copyCellText", { text }) : navigator.clipboard.writeText(text)
 
 const queue: { start: number }[] = []
 /** True while the activity loop is scheduled, so it stops as soon as the last request settles. */

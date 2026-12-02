@@ -30,8 +30,8 @@ export type Previewable = { name: string, type: string }
 export const isPreviewed = (column: Previewable) => /text|json/i.test(column.type)
 
 /** `LEFT(col, PREVIEW_CHARS) AS col`, or the plain column when it is small enough to read whole. */
-export const selectExpression = (column: Previewable): string =>
-    isPreviewed(column) ? `LEFT(${escapeIdentifier(column.name)}, ${PREVIEW_CHARS}) AS ${escapeIdentifier(column.name)}` : escapeIdentifier(column.name)
+export const selectExpression = (column: Previewable, previewChars = PREVIEW_CHARS): string =>
+    isPreviewed(column) ? `LEFT(${escapeIdentifier(column.name)}, ${previewChars}) AS ${escapeIdentifier(column.name)}` : escapeIdentifier(column.name)
 
 /** Reads one full value for the snapshot, addressed by the row key when there is one. */
 export const fullValueSQL = (opts: {

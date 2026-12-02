@@ -43,7 +43,7 @@ Do not set a white background on a Webview. Follow the host for light, dark, and
 | --- | --- |
 | [Database Explorer](ui/explorer.tsx) | Put the connection, status, and filter above a compact list of tables and views. Use the host list selection colors. |
 | [Table browser](ui/main.tsx) | Use a compact toolbar, underlined `Data` and `Schema` tabs, and a full-width [grid](ui/table.tsx). Keep the header and row numbers visible during scroll. |
-| [Schema](ui/schema_view.tsx) | Use full-width `Columns` and `Indexes` tables. Put the collapsible `CREATE TABLE` or `CREATE VIEW` section below them. Keep `Copy SQL` next to the disclosure. |
+| [Schema](ui/schema_view.tsx) | Use full-width `Columns` and `Indexes` tables. Put the collapsible `CREATE TABLE` or `CREATE VIEW` section below them. Keep `Copy SQL` next to the disclosure. On an Explorer structure page, put the read-only `Data` grid above `Columns`, with `Previous`, `Next`, `Page n` and `Rows a–b`; keep its loading and failures inside the Data area. |
 | [SQL and Results](ui/results.tsx) | Keep the host SQL editor. Show each result as a flat collapsible row. Put the SQL excerpt, row count, and duration on the title row. Show full SQL, actions, and the grid below it. |
 | [Query history](ui/history_view.tsx) | Use a compact list of SQL excerpts and metadata. Keep the preview beside the list where space permits. Stack the list and preview in a narrow viewport. |
 
@@ -52,6 +52,7 @@ Do not set a white background on a Webview. Follow the host for light, dark, and
 - Right-align numbers. Do not round values or insert digit separators in data cells.
 - Show the literal `NULL`. Do not use the same representation for `NULL` and an empty string.
 - Mark a partial value with an ellipsis and a text label or note. Distinguish a short display preview from a value cut by a query limit.
+- In the Explorer Data area, copy and open read the whole value. Show an error instead of copying or opening a preview when the full value cannot be read.
 - Keep row caps and result limits visible. Do not change how users copy and inspect values.
 - Put horizontal scroll inside each wide grid or code view. Do not let a wide table extend the entire Webview.
 - In a narrow editor group, let toolbar actions wrap. Keep columns available through horizontal scroll.
