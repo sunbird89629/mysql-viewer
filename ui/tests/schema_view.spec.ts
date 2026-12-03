@@ -4,6 +4,7 @@ import path from 'node:path'
 import { exec, gotoApp, seed } from './helpers'
 
 const APP_ORIGIN = 'http://localhost:5173'
+const MSGPACK_URL = APP_ORIGIN + '/@fs' + path.resolve(__dirname, '..', '..', 'shared', 'msgpack.ts')
 
 /** Packs a session reply with the webview's own msgpack settings, through the Vite module graph. */
 const sessionReply = async (page: Page, session: unknown) => {
@@ -14,6 +15,44 @@ const sessionReply = async (page: Page, session: unknown) => {
         return Array.from(packr.pack(value))
     }, [source, session] as const)
     return Buffer.from(bytes)
+}
+
+type Session = { tab: 'history' | 'schema', tableName?: string }
+
+/**
+ * The VS Code webview host stand-in: it answers `/session` with the announced route and forwards
+ * every database request to the development server, so the structure page reads real metadata.
+ */
+const installHost = async (page: Page, session: Session) => {
+    await page.addInitScript(({ msgpackURL, session }) => {
+        const load = new Function('u', 'return import(u)') as (u: string) => Promise<{ packr: { pack: (value: unknown) => Uint8Array } }>
+        window.acquireVsCodeApi = () => ({
+            getState: () => undefined,
+            setState: () => undefined,
+            postMessage: async (message: { requestId: number, path: string, body?: Uint8Array }) => {
+                const { packr } = await load(msgpackURL)
+                const reply = (value: unknown) => window.postMessage({ type: 'sqlite3-editor-server', requestId: message.requestId, body: packr.pack(value) }, '*')
+                if (message.path === '/session') { reply({ database: 'viewer_test', ...session }); return }
+                if (message.path === '/downloadState') { reply({}); return }
+                if (message.path === '/readQueryHistory') { reply([]); return }
+                if (message.path === '/viewerReady' || message.path === '/openNativeQuery') { reply(null); return }
+                const res = await fetch('http://localhost:8080' + message.path, {
+                    method: 'POST',
+                    body: message.body,
+                    headers: { 'Content-Type': 'application/octet-stream' },
+                }).catch((error: unknown) => {
+                    window.postMessage({ type: 'sqlite3-editor-server', requestId: message.requestId, err: String(error) }, '*')
+                    return undefined
+                })
+                if (res === undefined) { return }
+                if (!res.ok) {
+                    window.postMessage({ type: 'sqlite3-editor-server', requestId: message.requestId, err: await res.text() }, '*')
+                    return
+                }
+                window.postMessage({ type: 'sqlite3-editor-server', requestId: message.requestId, body: new Uint8Array(await res.arrayBuffer()) }, '*')
+            },
+        })
+    }, { msgpackURL: MSGPACK_URL, session })
 }
 
 const seedSchemaFixture = async (page: Page, tableName: 'schema_test' | 'view' = 'schema_test') => {
@@ -31,19 +70,10 @@ const seedSchemaFixture = async (page: Page, tableName: 'schema_test' | 'view' =
     await exec(page, 'CREATE VIEW `schema_explorer_view` AS SELECT `id`, `value` FROM `' + tableName + '`')
 }
 
-/**
- * Opens the structure view the way the Explorer does: the extension host answers `/session` with the
- * schema route and the object name. The legacy Table mode's Schema tab is gone.
- */
-const openSchema = async (page: Page, tableName?: 'view') => {
+/** Opens the structure view the way the extension does: `/session` announces the schema route. */
+const openSchema = async (page: Page, tableName: 'schema_test' | 'view' = 'schema_test') => {
     await seedSchemaFixture(page, tableName)
-    const name = tableName ?? 'schema_test'
-    const session = await sessionReply(page, { tab: 'schema', tableName: name })
-    await page.route('http://localhost:8080/session', route => route.fulfill({
-        status: 200,
-        contentType: 'application/octet-stream',
-        body: session,
-    }))
+    await installHost(page, { tab: 'schema', tableName })
     await page.goto(APP_ORIGIN + '/')
     await expect(page.getByTestId('schema-view')).toBeVisible()
 }
@@ -55,14 +85,17 @@ test('the schema view is one flat surface with columns, indexes and collapsed SQ
     await gotoApp(page)
     await openSchema(page)
 
-    // One title row: the object name and the Schema label, with the real Back action on the right.
+    // One title row: the object name and the Schema label. The host switches routes, so the panel
+    // does not offer a Back action of its own.
     const title = page.getByTestId('schema-title')
     await expect(title).toContainText('schema_test')
     await expect(title).toContainText('Schema')
-    const back = page.getByRole('button', { name: 'Back to viewer' })
-    const [titleBox, backBox] = await Promise.all([title.boundingBox(), back.boundingBox()])
-    expect(backBox!.x).toBeGreaterThan(titleBox!.x + titleBox!.width)
-    expect(Math.abs(backBox!.y - titleBox!.y)).toBeLessThan(20)
+    await expect(page.getByRole('button', { name: 'Back to viewer' })).toHaveCount(0)
+    // The schema route never renders History first.
+    await expect(page.getByTestId('history-view')).toHaveCount(0)
+    await expect(page.getByRole('tablist')).toHaveCount(0)
+    await expect(page.getByTestId('custom-query-input')).toHaveCount(0)
+    await expect(page.getByTestId('mode-table')).toHaveCount(0)
 
     // The Explorer route keeps its Data grid above the structure sections.
     await expect(page.getByTestId('schema-data')).toBeVisible()
@@ -140,14 +173,6 @@ test('the schema view is one flat surface with columns, indexes and collapsed SQ
 
     // The index list is read-only: no delete action exists.
     await expect(page.getByRole('button', { name: 'Delete…' })).toHaveCount(0)
-
-    // Leaving the Explorer route returns to the standalone viewer's default route, Custom query.
-    // This page is a development build (no VS Code API), so History is not the landing route here.
-    await back.click()
-    await expect(page.getByTestId('schema-view')).toHaveCount(0)
-    await expect(page.getByTestId('mode-query')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByTestId('empty-query')).toBeVisible()
-    await expect(page.getByTestId('mode-table')).toHaveCount(0)
 })
 
 test('a narrow panel scrolls only the columns table, with the keyboard', async ({ page }) => {
@@ -173,32 +198,30 @@ test('a narrow panel scrolls only the columns table, with the keyboard', async (
     await page.keyboard.press('ArrowRight')
     await expect.poll(() => region.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
 
-    // The Back action still sits on the single title row.
-    const [titleBox, backBox] = await Promise.all([page.getByTestId('schema-title').boundingBox(), page.getByRole('button', { name: 'Back to viewer' }).boundingBox()])
-    expect(Math.abs(backBox!.y - titleBox!.y)).toBeLessThan(20)
+    // The title stays on one row without a Back action.
+    await expect(page.getByTestId('schema-title')).toContainText('view')
+    await expect(page.getByRole('button', { name: 'Back to viewer' })).toHaveCount(0)
 })
 
-test('the Explorer route opens the same structure view and returns to the viewer', async ({ page, context }) => {
+test('the host can switch objects in the standalone Schema tab', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: APP_ORIGIN })
     await gotoApp(page)
-    await seedSchemaFixture(page)
+    await openSchema(page)
 
-    // VS Code opens the structure view by sending the session with `tab: "schema"` and the object name.
-    const session = await sessionReply(page, { tab: 'schema', tableName: 'schema_explorer_view' })
-    await page.route('http://localhost:8080/session', route => route.fulfill({
-        status: 200,
-        contentType: 'application/octet-stream',
-        body: session,
-    }))
-    await page.goto(APP_ORIGIN + '/')
-    await expect(page.getByTestId('schema-view')).toBeVisible()
+    // The same session opens its view through `SHOW CREATE VIEW`; the view has no indexes.
+    await expect(page.getByTestId('schema-title')).toContainText('schema_test')
+    await page.getByRole('button', { name: 'CREATE TABLE' }).click()
+    await expect(page.getByTestId('schema-sql')).toContainText('CREATE TABLE')
 
+    // Opening an object from the Explorer updates the existing Schema tab.
+    await page.evaluate(() => window.postMessage({ type: 'sqlite3-editor-viewer-tab', tab: 'schema', tableName: 'schema_explorer_view' }, '*'))
     await expect(page.getByTestId('schema-title')).toContainText('schema_explorer_view')
     const columnsTable = page.getByRole('table', { name: 'Columns' })
     await expect(columnsTable.locator('tbody tr')).toHaveCount(2)
     await expect(columnsTable.getByRole('cell', { name: 'id', exact: true })).toBeVisible()
     await expect(columnsTable.getByRole('cell', { name: 'value', exact: true })).toBeVisible()
     await expect(page.getByText('No indexes')).toBeVisible()
+    await expect(page.getByTestId('history-view')).toHaveCount(0)
 
     // `SHOW CREATE VIEW` arrives through the existing path, so the definition and Copy SQL work.
     await expect(page.getByTestId('schema-sql')).toBeHidden()
@@ -206,10 +229,26 @@ test('the Explorer route opens the same structure view and returns to the viewer
     await expect(page.getByTestId('schema-sql')).toContainText('VIEW `schema_explorer_view`')
     await page.getByRole('button', { name: 'Copy SQL' }).click()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('VIEW `schema_explorer_view`')
+})
 
+test('the standalone development build still opens the schema route and returns to Custom query', async ({ page }) => {
+    await gotoApp(page)
+    await seedSchemaFixture(page)
+
+    // The development build has no host: the session comes from the development server route.
+    const session = await sessionReply(page, { tab: 'schema', tableName: 'schema_test' })
+    await page.route('http://localhost:8080/session', route => route.fulfill({
+        status: 200,
+        contentType: 'application/octet-stream',
+        body: session,
+    }))
+    await page.goto(APP_ORIGIN + '/')
+    await expect(page.getByTestId('schema-view')).toBeVisible()
+    await expect(page.getByTestId('schema-title')).toContainText('schema_test')
+
+    // Only the isolated development tool needs an in-page way back to its Custom query tab.
     await page.getByRole('button', { name: 'Back to viewer' }).click()
+    await expect(page.getByTestId('schema-view')).toHaveCount(0)
     await expect(page.getByTestId('mode-query')).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByTestId('empty-query')).toBeVisible()
-    await expect(page.getByTestId('schema-view')).toHaveCount(0)
-    await expect(page.getByTestId('mode-table')).toHaveCount(0)
 })

@@ -1,5 +1,4 @@
 import vscode from "vscode"
-import path from "path"
 import { randomUUID } from "crypto"
 import { applyEdits, format, parse, ParseError } from "jsonc-parser/lib/esm/main"
 import { MySqlClient } from "./mysql-client"
@@ -16,9 +15,6 @@ import { isHistoryEntry, mutateHistory, parseHistory } from "../shared/history-d
 import type { HistoryMutation } from "../shared/history-data"
 import { packr, unpackr } from "../shared/msgpack"
 export { registerQueryEditor } from "./native-query-editor"
-
-/** The workspace-state keys the webview may write: its own view of the query results. */
-const STATE_KEYS = /^(visibleColumns|columnWidths_v\d+|queryHistory|customViewerQuery|sort|filter)$/
 
 /** A MySQL session has no file: `<connectionId>/<database>` identifies it in the query editor. */
 const sessionKey = (config: MySqlConnectionConfig) => `${config.id}/${config.database}`
@@ -58,14 +54,17 @@ export const activate = (context: vscode.ExtensionContext) => {
             .then(undefined, (err: Error) => { snapshots.forget(uri.toString()); void vscode.window.showErrorMessage(`Could not open the snapshot: ${err.message}`) })
     }
 
+    type PanelKind = "history" | "schema"
     type Session = {
         key: string
         config: MySqlConnectionConfig
         client: MySqlClient
         tunnel?: Tunnel
-        panel?: vscode.WebviewPanel
-        listener?: vscode.Disposable
-        landingTab: "history" | "schema"
+        /** One panel per route, so History and a structure page are separate editor tabs. */
+        panels: Partial<Record<PanelKind, vscode.WebviewPanel>>
+        listeners: Partial<Record<PanelKind, vscode.Disposable>>
+        opening: Partial<Record<PanelKind, Promise<void>>>
+        /** The object the schema panel shows; the history panel has no target. */
         targetTable?: string
         generation: number
         catalog: Catalog
@@ -78,7 +77,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         const operation = historyWrites.then(async () => {
             const entries = mutateHistory(readHistory(session), mutation)
             await context.workspaceState.update(historyKey(session), entries)
-            void session.panel?.webview.postMessage({ type: "sqlite3-editor-query-history", entries })
+            void session.panels.history?.webview.postMessage({ type: "sqlite3-editor-query-history", entries })
         })
         historyWrites = operation.catch(() => undefined)
         return operation
@@ -106,54 +105,68 @@ export const activate = (context: vscode.ExtensionContext) => {
         log: queryEditor.log,
     })
 
+    const panelTitle = (session: Session, kind: PanelKind) => {
+        const label = `${connectionLabel(session.config)} · ${session.config.database}`
+        return kind === "history" ? `Query History · ${label}` : `${session.targetTable ?? "Schema"} · Schema · ${label}`
+    }
+
     /**
-     * Opens (or reveals) the viewer panel of a session on History or on an object's structure page.
-     * Closing the panel only closes the view: the connection, the SQL documents and the results panel
-     * stay alive until Disconnect.
+     * Creates the panel of one route. The panel is registered before its HTML is read, so a second
+     * open in the same tick finds it and a disposal during the read leaves nothing behind.
      */
-    const attachViewer = async (session: Session, tab: Session["landingTab"], tableName?: string) => {
-        session.landingTab = tab
-        session.targetTable = tableName
-        if (session.panel !== undefined) {
-            session.panel.reveal()
-            void session.panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab, tableName })
-            return
-        }
-        const panel = vscode.window.createWebviewPanel("sqlite3-editor.mysql", `${connectionLabel(session.config)} · ${session.config.database}`, vscode.ViewColumn.Active, {
+    const createPanel = async (session: Session, kind: PanelKind) => {
+        const panel = vscode.window.createWebviewPanel("sqlite3-editor.mysql", panelTitle(session, kind), vscode.ViewColumn.Active, {
             enableScripts: true,
             localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, "webview")],
             enableFindWidget: false,
             retainContextWhenHidden: true,
         })
-        session.panel = panel
-        panel.onDidDispose(() => {
-            session.listener?.dispose()
-            session.listener = undefined
-            session.panel = undefined
+        session.panels[kind] = panel
+        const visibility = panel.onDidChangeViewState(() => {
+            if (!panel.visible) { return }
+            if (kind === "schema") {
+                if (session.targetTable !== undefined) {
+                    void panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: kind, tableName: session.targetTable })
+                }
+                return
+            }
+            // A hidden Webview can miss a history update while SQL runs in another editor.
+            void historyWrites.then(() => {
+                if (session.panels.history === panel && panel.visible) {
+                    void panel.webview.postMessage({ type: "sqlite3-editor-query-history", entries: readHistory(session) })
+                }
+            })
         })
-        const html = withCsp((await vscode.workspace.fs.readFile(vscode.Uri.joinPath(context.extensionUri, "webview", "index.html"))).toString()
-            .replace(/((?:src|href)=")\/([^"]+)(")/g, (_, m1, m2, m3) => m1 + panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "webview", m2)).toString() + m3), panel.webview)
-        if (session.panel !== panel) { return }
+        panel.onDidDispose(() => {
+            visibility.dispose()
+            if (session.panels[kind] !== panel) { return }
+            delete session.panels[kind]
+            session.listeners[kind]?.dispose()
+            delete session.listeners[kind]
+        })
+        let html: string
+        try {
+            const body = (await vscode.workspace.fs.readFile(vscode.Uri.joinPath(context.extensionUri, "webview", "index.html"))).toString()
+            html = withCsp(body.replace(/((?:src|href)=")\/([^"]+)(")/g, (_, m1, m2, m3) => m1 + panel.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, "webview", m2)).toString() + m3), panel.webview)
+        } catch (err) {
+            // Do not leave a registered panel without HTML behind: the next open would reveal it.
+            if (session.panels[kind] === panel) { panel.dispose() }
+            throw err
+        }
+        // The panel, and maybe the whole session, can be closed while the HTML is being read.
+        if (session.panels[kind] !== panel) { return }
         const panelId = Math.random().toString(36)
-        session.listener = panel.webview.onDidReceiveMessage(({ requestId, path: url, body, coalesceKey }: { requestId: number, path: string, body: Uint8Array, coalesceKey?: string }) => {
+        session.listeners[kind] = panel.webview.onDidReceiveMessage(({ requestId, path: url, body, coalesceKey }: { requestId: number, path: string, body: Uint8Array, coalesceKey?: string }) => {
             const res = {
                 send: (buf: Buffer | Uint8Array) => { void panel.webview.postMessage({ type: "sqlite3-editor-server", requestId, body: new Uint8Array(buf) }) },
                 status: (_code: 400) => ({ send: (text: string) => { void panel.webview.postMessage({ type: "sqlite3-editor-server", requestId, err: text }) } }),
             }
             switch (url) {
-                case "/setState": {
-                    const { key: stateKey, value } = packr.unpack(body) as { key: string, value: unknown }
-                    // The webview owns a few named keys; history and anything else it invents stay out
-                    // of the workspace state.
-                    if (typeof stateKey !== "string" || !STATE_KEYS.test(stateKey) || stateKey.startsWith("queryHistory:")) { res.status(400).send("Invalid state key"); break }
-                    context.workspaceState.update(stateKey, value)
-                        .then(() => { res.send(packr.pack(null)) }, (err) => { res.status(400).send((err as Error).message) })
-                    break
-                } case "/downloadState": {
+                case "/downloadState": {
                     const keys = context.workspaceState.keys().filter((stateKey) => !stateKey.startsWith("queryHistory:"))
                     res.send(packr.pack(Object.fromEntries(keys.map((stateKey) => [stateKey, context.workspaceState.get(stateKey)]))))
                     break
-                } case "/openRowInEditor": case "/openCellInEditor": {
+                } case "/openCellInEditor": {
                     // A read-only snapshot: the value is shown in an editor tab and never written back.
                     const { content, column, table, row } = unpackr.unpack(body) as { content: unknown, column: unknown, table?: string, row?: string }
                     if (typeof content !== "string" || typeof column !== "string") { res.status(400).send("Invalid cell content"); break }
@@ -169,20 +182,26 @@ export const activate = (context: vscode.ExtensionContext) => {
                     )
                     break
                 } case "/viewerReady": {
-                    void panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: session.landingTab, tableName: session.targetTable })
+                    void panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: kind,
+                        ...(kind === "schema" && session.targetTable !== undefined ? { tableName: session.targetTable } : {}) })
                     res.send(packr.pack(null))
                     break
                 } case "/session": {
-                    res.send(packr.pack({ database: session.config.database, tab: session.landingTab, tableName: session.targetTable }))
+                    res.send(packr.pack({ database: session.config.database, tab: kind, connectionLabel: connectionLabel(session.config),
+                        ...(kind === "schema" && session.targetTable !== undefined ? { tableName: session.targetTable } : {}) }))
                     break
                 } case "/readQueryHistory": {
                     void historyWrites.then(() => res.send(packr.pack(readHistory(session))))
                     break
                 } case "/mutateQueryHistory": {
                     const mutation = unpackr.unpack(body) as HistoryMutation | null
-                    if (mutation?.action === "record" || mutation?.action === "restore") {
+                    // Successful executions are recorded by the host when the SQL editor runs a
+                    // statement. The removed Custom query mode could also record one from the
+                    // webview; that legacy path stays closed.
+                    if (mutation?.action === "record") { res.status(400).send("Invalid history action"); break }
+                    if (mutation?.action === "restore") {
                         if (!isHistoryEntry(mutation.entry) || mutation.entry.database !== session.config.database
-                            || (mutation.action === "restore" && !Number.isSafeInteger(mutation.index))) {
+                            || !Number.isSafeInteger(mutation.index)) {
                             res.status(400).send("Invalid history entry")
                             break
                         }
@@ -196,36 +215,39 @@ export const activate = (context: vscode.ExtensionContext) => {
                     const { tableName, prefill } = unpackr.unpack(body) as { tableName?: string, prefill?: string }
                     queryEditor.open(session.key, tableName, prefill).then(() => res.send(packr.pack(null)), (err) => res.status(400).send((err as Error).message))
                     break
-                } case "/openQueryFile": {
-                    vscode.window.showOpenDialog({ canSelectMany: false, filters: { SQL: ["sql"] } }).then(async (uris) => {
-                        if (!uris?.[0]) { res.send(packr.pack(null)); return }
-                        const bytes = await vscode.workspace.fs.readFile(uris[0])
-                        res.send(packr.pack({ name: uris[0].fsPath, content: Buffer.from(bytes).toString("utf8") }))
-                    }).then(undefined, (err: Error) => res.status(400).send(err.message))
-                    break
-                } case "/saveQueryFile": {
-                    const { content } = unpackr.unpack(body) as { content: string }
-                    if (typeof content !== "string") { res.status(400).send("Invalid query content"); break }
-                    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
-                    const defaultUri = folder ? vscode.Uri.file(path.join(folder, "query.sql")) : undefined
-                    vscode.window.showSaveDialog({ filters: { SQL: ["sql"] }, defaultUri }).then(async (uri) => {
-                        if (!uri) { res.send(packr.pack(null)); return }
-                        await vscode.workspace.fs.writeFile(uri, Buffer.from(content, "utf8"))
-                        res.send(packr.pack(uri.fsPath))
-                    }).then(undefined, (err: Error) => res.status(400).send(err.message))
-                    break
-                } default: {
+                } case "/query": {
                     let coalesce: string | undefined
                     try {
-                        if (url === "/query" && coalesceKey && unpackr.unpack(body).mode === "r") { coalesce = panelId + ":" + coalesceKey }
+                        if (coalesceKey && unpackr.unpack(body).mode === "r") { coalesce = panelId + ":" + coalesceKey }
                     } catch { /* Invalid requests are reported by the client. */ }
                     session.client.request(body, (data) => res.send(data), (err) => { res.status(400).send(err.message) }, coalesce)
                     break
-                }
+                } default: res.status(400).send("Unknown request")
             }
         })
         panel.webview.html = html
-        panel.reveal()
+    }
+
+    /**
+     * Opens or reveals one route of a session. History and a structure page own separate panels, so
+     * opening History keeps the Schema tab and its state, and reopening History reveals that tab.
+     */
+    const openPanel = async (session: Session, kind: PanelKind, tableName?: string) => {
+        if (kind === "schema") { session.targetTable = tableName }
+        const existing = session.panels[kind]
+        if (existing !== undefined) {
+            existing.title = panelTitle(session, kind)
+            existing.reveal()
+            // The route is fixed by the panel. Only a structure page changes its target.
+            if (kind === "schema" && session.targetTable !== undefined) {
+                void existing.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: kind, tableName: session.targetTable })
+            }
+            await session.opening[kind]
+            return
+        }
+        const creation = createPanel(session, kind)
+        session.opening[kind] = creation
+        try { await creation } finally { if (session.opening[kind] === creation) { delete session.opening[kind] } }
     }
 
     /** Ends a session: close the connection, its results and its viewer panel. */
@@ -234,10 +256,11 @@ export const activate = (context: vscode.ExtensionContext) => {
         if (session === undefined) { return }
         sessions.delete(key)
         publishExplorer()
-        session.listener?.dispose()
         queryEditor.removeConnection(key, session.client)
         queryEditor.disposeResults(key)
-        session.panel?.dispose()
+        // Closing a panel only closes a view; ending the session closes every view it owns.
+        session.panels.history?.dispose()
+        session.panels.schema?.dispose()
         await session.client.close()
         await session.tunnel?.close()
     }
@@ -250,7 +273,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         const tunnel = config.ssh && await openTunnel(config.ssh, { host: config.host, port: config.port ?? 3306 })
         try {
             const client = await MySqlClient.connect(config, tunnel && { host: "127.0.0.1", port: tunnel.localPort })
-            const session: Session = { key, client, config, tunnel, landingTab: "history", generation: ++generation, catalog: makeCatalog(client) }
+            const session: Session = { key, client, config, tunnel, panels: {}, listeners: {}, opening: {}, generation: ++generation, catalog: makeCatalog(client) }
             sessions.set(key, session)
             queryEditor.addConnection(key, client)
             publishExplorer()
@@ -267,7 +290,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         pending.set(key, promise)
         return promise
     }
-    const publishExplorer: () => void = registerExplorer(context, {
+    const publishExplorer: (selectKey?: string) => void = registerExplorer(context, {
         connections: () => {
             const configs = new Map(readConnections().map(c => [sessionKey(c), c]))
             for (const [key, session] of sessions) { configs.set(key, session.config) }
@@ -285,7 +308,9 @@ export const activate = (context: vscode.ExtensionContext) => {
             if (session) { session.catalog = makeCatalog(session.client); session.generation = ++generation; publishExplorer() }
         },
         disconnect: endSession,
-        open: async (key, table) => { const session = sessions.get(key); if (session) { await attachViewer(session, "schema", table) } },
+        open: async (key, table) => { const session = sessions.get(key); if (session) { await openPanel(session, "schema", table) } },
+        openHistory: async key => { const session = sessions.get(key); if (session !== undefined) { await openPanel(session, "history") } },
+        openSqlEditor: async key => { if (sessions.has(key)) { await queryEditor.open(key) } },
     })
 
     const connect = async () => {
@@ -304,7 +329,9 @@ export const activate = (context: vscode.ExtensionContext) => {
         if (!picked) { return }
         try {
             const session = await ensureSession(picked.config)
-            await attachViewer(session, "history")
+            // A connection is not a page: show the Explorer with this session selected and leave
+            // History closed until the user asks for it.
+            publishExplorer(session.key)
         } catch (err) {
             void vscode.window.showErrorMessage(`Could not connect to ${connectionLabel(picked.config)}: ${err instanceof Error ? err.message : String(err)}`)
         }
@@ -317,7 +344,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         const picked = await vscode.window.showQuickPick(keys, { placeHolder: "Show the query history of which session?" })
         if (picked === undefined) { return }
         const session = sessions.get(picked)
-        if (session !== undefined) { await attachViewer(session, "history") }
+        if (session !== undefined) { await openPanel(session, "history") }
     }
 
     const disconnect = async () => {

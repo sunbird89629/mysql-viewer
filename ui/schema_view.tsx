@@ -11,7 +11,7 @@ import "prismjs/components/prism-sql"
 type Model = { tableName: string, columns: ColumnInfo[], schema: string | null | undefined, indexList: IndexInfo[] }
 
 /** This route never changes the data grid or its query draft. */
-export const ExplorerSchema = ({ name, onBack }: { name: string, onBack(): void }) => {
+export const ExplorerSchema = ({ name, onBack }: { name: string, onBack?: () => void }) => {
     const [model, setModel] = useState<Model>(), [error, fail] = useState(""), [attempt, retry] = useState(0)
     useEffect(() => {
         let current = true
@@ -26,7 +26,7 @@ export const ExplorerSchema = ({ name, onBack }: { name: string, onBack(): void 
     }, [name, attempt])
     return model ? <StructureView {...model} onBack={onBack} /> : <section class="schema-view">
         <h2>{name}</h2>{error ? <p role="alert">{error} <button onClick={() => retry(attempt + 1)}>Retry</button></p> : <p role="status">Loading structure…</p>}
-        <button onClick={onBack}>Back to viewer</button>
+        {onBack && <button onClick={onBack}>Back to viewer</button>}
     </section>
 }
 
@@ -261,7 +261,7 @@ const indexKind = (index: IndexInfo) => {
     return index.kind === "BTREE" ? constraint : `${constraint} · ${index.kind}`
 }
 
-const StructureView = ({ tableName, schema, indexList, columns, onBack }: Model & { onBack(): void }) => {
+const StructureView = ({ tableName, schema, indexList, columns, onBack }: Model & { onBack?: () => void }) => {
     const [wrap, setWrap] = useState(true)
     const [open, setOpen] = useState(false)
     const [copyStatus, setCopyStatus] = useState("")
@@ -282,7 +282,8 @@ const StructureView = ({ tableName, schema, indexList, columns, onBack }: Model 
     return <section class="schema-view" data-testid="schema-view">
         <header class="schema-titlebar">
             <h2 class="schema-title" data-testid="schema-title"><strong>{tableName ?? "Table"}</strong><span class="schema-sep" aria-hidden="true">/</span><span class="schema-tail">Schema</span></h2>
-            <button type="button" class="schema-back" onClick={onBack}><span class="schema-back-arrow" aria-hidden="true">←</span><span>Back to viewer</span></button>
+            {/* The extension switches routes through the host, so only the development build needs a way back. */}
+            {onBack && <button type="button" class="schema-back" onClick={onBack}><span class="schema-back-arrow" aria-hidden="true">←</span><span>Back to viewer</span></button>}
         </header>
 
         <SchemaData key={tableName} name={tableName} columns={columns} />

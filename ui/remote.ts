@@ -3,12 +3,25 @@ import { packr, unpackr } from "../shared/msgpack"
 
 export type MySqlValue = string | number | bigint | Uint8Array | null
 
+/** The API the extension host injects into every webview. */
+export type VSCodeAPI = {
+    postMessage(data: unknown): void
+    getState(): unknown
+    setState(value: unknown): void
+}
+
+declare global {
+    interface Window {
+        acquireVsCodeApi?: () => VSCodeAPI
+    }
+}
+
 export type Message = { data: { /* preact debugger also uses message events */ type: "sqlite3-editor-server" } & ({ requestId: undefined } | { requestId: number } & ({ err: string } | { body: Uint8Array })) }
 
 const vscode = window.acquireVsCodeApi?.()
 export const isVSCode = vscode !== undefined
 /** The database this session is connected to; recorded with every history entry. */
-export const session = () => post("/session", {}) as Promise<{ database: string, tab?: "history" | "schema", tableName?: string } | undefined>
+export const session = () => post("/session", {}) as Promise<{ database: string, tab?: "history" | "schema", tableName?: string, connectionLabel?: string } | undefined>
 export const openNativeQuery = (tableName: string | undefined, prefill?: string) => post("/openNativeQuery", { tableName, prefill })
 /** Opens a read-only snapshot of one row in the VS Code editor. */
 export const openRowInEditor = (content: string, table: string | undefined, row: string) => post("/openRowInEditor", { content, column: "record", table, row })

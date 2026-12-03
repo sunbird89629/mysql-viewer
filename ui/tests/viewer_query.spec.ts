@@ -1,33 +1,8 @@
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import path from 'node:path'
-import { gotoApp, numberedRows, seed } from './helpers'
+import { APP_ORIGIN, gotoApp, installPanelHost, numberedRows, seed } from './helpers'
 
-const APP_ORIGIN = 'http://localhost:5173'
-const MSGPACK_URL = APP_ORIGIN + '/@fs' + path.resolve(__dirname, '..', '..', 'shared', 'msgpack.ts')
-
-/**
- * A minimal extension-host stand-in: it answers the boot requests with the History session, so the
- * test sees the same landing route as the VS Code panel. The standalone development build lands on
- * Custom query instead, because it has no database tree to browse.
- */
-const installPanelHost = (page: Page) => page.addInitScript(({ msgpackURL }) => {
-    const load = new Function('u', 'return import(u)') as (u: string) => Promise<{ packr: { pack: (value: unknown) => Uint8Array } }>
-    ;(window as any).acquireVsCodeApi = () => ({
-        getState: () => undefined,
-        setState: () => undefined,
-        postMessage: async (message: { requestId: number, path: string }) => {
-            const { packr } = await load(msgpackURL)
-            const value = message.path === '/downloadState' ? {}
-                : message.path === '/session' ? { database: 'viewer_test', tab: 'history' }
-                : message.path === '/readQueryHistory' ? []
-                : null
-            window.postMessage({ type: 'sqlite3-editor-server', requestId: message.requestId, body: packr.pack(value) }, '*')
-        },
-    })
-}, { msgpackURL: MSGPACK_URL })
-
-const seedSortTable = async (page: import('@playwright/test').Page) => {
+const seedSortTable = async (page: Page) => {
     await gotoApp(page)
     // `name` repeats seven values so that sorting and filtering stay easy to check.
     await seed(page, 'sort_filter_test', '`id` INT PRIMARY KEY, `name` TEXT', ['id', 'name'], numberedRows(23, (i) => `name ${(24 - i) % 7}`))
@@ -118,35 +93,48 @@ test('an empty draft cannot run and does not destroy the result', async ({ page 
     await expect(page.getByTestId('query-error')).toContainText('Enter a SQL query')
 })
 
-test('the panel opens on History and offers Custom query without a Table entry', async ({ page }) => {
+test('the VS Code panel lands on History with no Custom query shell', async ({ page }) => {
     await installPanelHost(page)
     await page.goto(APP_ORIGIN + '/')
 
-    // History is the panel's landing route, not a tab that only becomes active on request.
-    await expect(page.getByTestId('history-button')).toHaveAttribute('aria-selected', 'true')
+    // History is the panel's only entry; it is not one of several tabs.
     await expect(page.getByTestId('history-view')).toBeVisible()
-    await expect(page.getByTestId('custom-query-input')).toHaveCount(0)
+    await expect(page.getByTestId('history-empty')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Query History' })).toBeVisible()
+    // The host's connection label identifies whose history this is.
+    await expect(page.getByTestId('history-connection')).toContainText('Local demo')
+    await expect(page.getByTestId('history-button')).toHaveCount(0)
+    await expect(page.getByRole('tablist')).toHaveCount(0)
 
-    // The Table top-level entry and its browser chrome (table selector, schema tab) were the legacy
-    // mode and must not come back alongside History and Custom query.
+    // The removed composer, its controls, the legacy Table entry and the result meta row are gone.
+    await expect(page.getByTestId('mode-query')).toHaveCount(0)
+    await expect(page.getByTestId('custom-query-input')).toHaveCount(0)
+    await expect(page.getByTestId('run-query')).toHaveCount(0)
+    await expect(page.getByTestId('query-editor-toggle')).toHaveCount(0)
+    await expect(page.getByTestId('refresh')).toHaveCount(0)
+    await expect(page.getByTestId('viewer-filter')).toHaveCount(0)
     await expect(page.getByTestId('mode-table')).toHaveCount(0)
-    await expect(page.getByRole('tab', { name: 'Table', exact: true })).toHaveCount(0)
     await expect(page.getByTestId('table-name')).toHaveCount(0)
     await expect(page.getByTestId('schema-button')).toHaveCount(0)
 
-    // Custom query is opt-in: it starts empty instead of showing table data.
-    await expect(page.getByTestId('mode-query')).toHaveAttribute('aria-selected', 'false')
-    await page.getByTestId('mode-query').click()
-    await expect(page.getByTestId('mode-query')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByTestId('custom-query-input')).toBeVisible()
-    await expect(page.getByTestId('empty-query')).toBeVisible()
-    await expect(page.getByTestId('viewer-table')).toHaveCount(0)
+    // Booting the panel never starts a statement: the development viewer is not loaded at all.
+    const calls = await page.evaluate(() => (window as any).__hostCalls as { path: string }[])
+    expect(calls.some((call) => call.path === '/query')).toBe(false)
+})
 
-    // History stays reachable and still hides the query composer.
-    await page.getByTestId('history-button').click()
-    await expect(page.getByTestId('history-button')).toHaveAttribute('aria-selected', 'true')
+test('an unknown route from an older host cannot bring back Custom query', async ({ page }) => {
+    // An old host may still answer `/session` with the removed query tab.
+    await installPanelHost(page, { tab: 'query' })
+    await page.goto(APP_ORIGIN + '/')
     await expect(page.getByTestId('history-view')).toBeVisible()
     await expect(page.getByTestId('custom-query-input')).toHaveCount(0)
+
+    // The route message is treated the same way: only schema and history are known.
+    await page.evaluate(() => window.postMessage({ type: 'sqlite3-editor-viewer-tab', tab: 'query' }, '*'))
+    await expect(page.getByTestId('history-view')).toBeVisible()
+    await expect(page.getByTestId('custom-query-input')).toHaveCount(0)
+    await expect(page.getByTestId('mode-query')).toHaveCount(0)
+    await expect(page.getByTestId('query-editor-toggle')).toHaveCount(0)
 })
 
 test('the standalone viewer lands on Custom query and reuses the shared grid', async ({ page }) => {

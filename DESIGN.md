@@ -41,11 +41,11 @@ Do not set a white background on a Webview. Follow the host for light, dark, and
 
 | Screen | Pattern |
 | --- | --- |
-| [Database Explorer](ui/explorer.tsx) | Put the connection, status, and filter above a compact list of tables and views. Use the host list selection colors. |
-| [Custom query](ui/main.tsx) | Put the read-only query controls above the result grid. Keep the header and row numbers visible during scroll. |
+| [Database Explorer](ui/explorer.tsx) | Put `SQL Editor` and `Query History` below the connection controls and above the table filter. Use the host list selection colors for tables and views. |
+| [Standalone development viewer](ui/dev_viewer.tsx) | Put the read-only query controls above the result grid. Keep the header and row numbers visible during scroll. |
 | [Schema](ui/schema_view.tsx) | Use full-width `Columns` and `Indexes` tables. Put the collapsible `CREATE TABLE` or `CREATE VIEW` section below them. Keep `Copy SQL` next to the disclosure. On an Explorer structure page, put the read-only `Data` grid above `Columns`, with `Previous`, `Next`, `Page n` and `Rows a–b`; keep its loading and failures inside the Data area. |
 | [SQL and Results](ui/results.tsx) | Keep the host SQL editor. Show each result as a flat collapsible row. Put the SQL excerpt, row count, and duration on the title row. Show full SQL, actions, and the grid below it. |
-| [Query history](ui/history_view.tsx) | Use a compact list of SQL excerpts and metadata. Keep the preview beside the list where space permits. Stack the list and preview in a narrow viewport. |
+| [Query history](ui/history_view.tsx) | Open history in its own editor tab. Use a compact list of SQL excerpts and metadata. Put the SQL preview beside the list, or below it in a narrow viewport. |
 
 ## Data Grid
 

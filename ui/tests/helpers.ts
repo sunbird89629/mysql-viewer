@@ -1,12 +1,71 @@
 import type { Page } from '@playwright/test'
+import path from 'node:path'
+import type { HistoryEntry } from '../../shared/history-data'
 
 export const APP_URL = 'http://localhost:5173/'
+export const APP_ORIGIN = 'http://localhost:5173'
+const MSGPACK_URL = APP_ORIGIN + '/@fs' + path.resolve(__dirname, '..', '..', 'shared', 'msgpack.ts')
+const HISTORY_DATA_URL = APP_ORIGIN + '/@fs' + path.resolve(__dirname, '..', '..', 'shared', 'history-data.ts')
+
+export type HostOptions = {
+    /** The route the extension host announces with `/session`; an unknown tab comes from an old host. */
+    tab?: string
+    tableName?: string
+    /** Entries of the connection's own history, as `/readQueryHistory` returns them. */
+    entries?: HistoryEntry[]
+    /** Records saved before history was linked to connections, as `/downloadState` returns them. */
+    previous?: HistoryEntry[]
+    /** The label the host shows next to the history count. */
+    label?: string
+}
 
 /**
- * Loads the webview and waits for it to finish booting (it renders only after reading the workspace
- * state), so that a test's own `setViewerQuery` cannot race with the startup one. The legacy Table
- * mode is gone: the panel lands on History and the standalone build on Custom query, so every data
- * test drives the shared grid through the opt-in query route.
+ * A minimal extension-host stand-in for the VS Code panel. It answers the boot requests, keeps the
+ * query history per connection (applying the same `mutateHistory` the extension uses), and records
+ * the calls the webview makes, so a test can check that opening a preview never runs a statement.
+ */
+export const installPanelHost = async (page: Page, options: HostOptions = {}) => {
+    const { tab = 'history', tableName, entries = [], previous = [], label = 'Local demo' } = options
+    await page.addInitScript(({ msgpackURL, historyDataURL, tab, tableName, entries, previous, label }) => {
+        const calls: { path: string, body?: unknown }[] = []
+        const win = window as any
+        win.__hostCalls = calls
+        const load = new Function('u', 'return import(u)') as (u: string) => Promise<any>
+        let history: HistoryEntry[] = entries
+        win.acquireVsCodeApi = () => ({
+            getState: () => undefined,
+            setState: () => undefined,
+            postMessage: async (message: { requestId: number, path: string, body?: Uint8Array }) => {
+                const { packr, unpackr } = await load(msgpackURL)
+                const reply = (value: unknown) => window.postMessage({ type: 'sqlite3-editor-server', requestId: message.requestId, body: packr.pack(value) }, '*')
+                const record = (body?: unknown) => { calls.push(body === undefined ? { path: message.path } : { path: message.path, body }) }
+                switch (message.path) {
+                    case '/downloadState': record(); reply({ queryHistory: previous }); return
+                    case '/session': record(); reply({ database: 'viewer_test', tab, tableName, connectionLabel: label }); return
+                    case '/readQueryHistory': record(); reply(history); return
+                    case '/mutateQueryHistory': {
+                        const { mutateHistory } = await load(historyDataURL)
+                        const mutation = unpackr.unpack(message.body!)
+                        history = mutateHistory(history, mutation)
+                        record(mutation)
+                        window.postMessage({ type: 'sqlite3-editor-query-history', entries: history }, '*')
+                        reply(null)
+                        return
+                    }
+                    case '/openNativeQuery': record(unpackr.unpack(message.body!)); reply(null); return
+                    default: record(); reply(null)
+                }
+            },
+        })
+    }, { msgpackURL: MSGPACK_URL, historyDataURL: HISTORY_DATA_URL, tab, tableName, entries, previous, label })
+}
+
+/**
+ * Loads the standalone development viewer and waits for it to finish booting (it renders only after
+ * reading the workspace state), so that a test's own `setViewerQuery` cannot race with the startup
+ * one. The extension panel lands on History with no in-page query box; the development build in
+ * `dev_viewer.tsx` keeps Custom query because it has no database tree or native SQL editor. Data
+ * tests therefore drive the shared grid through the development build's opt-in query route.
  */
 export const gotoApp = async (page: Page) => {
     await page.goto(APP_URL)

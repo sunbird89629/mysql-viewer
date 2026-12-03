@@ -1,6 +1,6 @@
 import { render } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
-import type { ExplorerAction, ExplorerConnection } from "../shared/explorer"
+import type { ExplorerAction, ExplorerConnection, ExplorerConnections } from "../shared/explorer"
 import type { TableListItem } from "../shared/mysql-metadata"
 import "./explorer.css"
 
@@ -9,6 +9,7 @@ type Selection = [string, "table", string]
 type Local = { filter: string, active?: string, selected?: Selection }
 type Notice = { message: string, key?: string }
 type SessionAction = "connect" | "disconnect" | "refresh"
+type PanelAction = "openSqlEditor" | "openHistory"
 type List = { status: "idle" } | { status: "loading", key: string, generation: number } | { status: "ready", key: string, generation: number, items: TableListItem[] } | { status: "error", key: string, generation: number, error: string }
 
 const isSelection = (value: unknown): value is Selection =>
@@ -46,13 +47,14 @@ function App() {
     const itemsRef = useRef<ExplorerConnection[]>()
     const activeKeyRef = useRef<string>()
     const openToken = useRef(0)
+    const panelPending = useRef(new Set<string>())
 
     useEffect(() => { api?.setState(local) }, [local])
 
     useEffect(() => {
         const onMessage = ({ data }: MessageEvent) => {
             if (data?.type !== "connections" || !Array.isArray(data.items)) { return }
-            const next = data.items as ExplorerConnection[]
+            const { items: next, selectKey } = data as ExplorerConnections
             // A refresh or disconnect changes the active session generation. Invalidate an open
             // reply that was already on its way so it cannot move the highlight afterwards.
             const key = activeKeyRef.current
@@ -61,6 +63,13 @@ function App() {
             if (before && (!after || before.generation !== after.generation || before.connected !== after.connected)) { openToken.current++ }
             itemsRef.current = next
             setItems(next)
+            // Command-connect asks for one connection. A routine publish carries no key and keeps
+            // the selection the user made in the Explorer.
+            if (typeof selectKey === "string" && next.some(c => c.key === selectKey)) {
+                if (selectKey !== activeKeyRef.current) { openToken.current++ }
+                activeKeyRef.current = selectKey
+                setLocal(l => l.active === selectKey ? l : { ...l, active: selectKey })
+            }
         }
         window.addEventListener("message", onMessage)
         void request("ready").catch(error => setNotice({ message: message(error) }))
@@ -139,6 +148,20 @@ function App() {
             if (token === openToken.current && activeKeyRef.current === c.key) { setNotice({ key: c.key, message: message(error) }) }
         }
     }
+    /** The Explorer only opens a panel: it does not read the table list or run a query. */
+    const openPanel = async (action: PanelAction, c: ExplorerConnection) => {
+        const id = `${c.key}:${action}`
+        if (panelPending.current.has(id)) { return }
+        panelPending.current.add(id)
+        setNotice(undefined)
+        try {
+            await request(action, c)
+        } catch (error) {
+            if (activeKeyRef.current === c.key) { setNotice({ key: c.key, message: message(error) }) }
+        } finally {
+            panelPending.current.delete(id)
+        }
+    }
     const settings = () => {
         setNotice(undefined)
         void request("settings").catch(error => setNotice({ message: message(error) }))
@@ -173,6 +196,16 @@ function App() {
                         {busy === "connect" ? "Connecting…" : "Connect"}
                     </button>}
                 </div>
+            </div>
+            <div class="explorer-actions" role="group" aria-label="SQL and history">
+                <button type="button" class="secondary" disabled={!active.connected} onClick={() => void openPanel("openSqlEditor", active)}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m5 4-4 4 4 4m6-8 4 4-4 4M9.5 2.5l-3 11"/></svg>
+                    SQL Editor
+                </button>
+                <button type="button" class="secondary" disabled={!active.connected} onClick={() => void openPanel("openHistory", active)}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 7a6 6 0 1 1 1.5 5M2 3v4h4m2-2v3l2 1.5"/></svg>
+                    Query History
+                </button>
             </div>
             <input type="search" aria-label="Filter tables" placeholder="Filter tables…" value={local.filter} onInput={event => { const filter = event.currentTarget.value; setLocal(l => ({ ...l, filter })) }}/>
             {!active.connected

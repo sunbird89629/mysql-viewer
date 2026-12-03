@@ -345,33 +345,7 @@ test('opening another object starts at page 1 without the previous selection', a
     await expect(switched.getByRole('button', { name: 'Previous', exact: true })).toBeDisabled()
 })
 
-test('Explorer navigation can keep an unexecuted Custom query draft', async ({ page }) => {
-    await gotoApp(page)
-    await seed(page, FIXTURE.browser, '`id` INT PRIMARY KEY', ['id'], [[1]])
-    await openExplorerSchema(page, FIXTURE.browser)
-    await page.getByRole('button', { name: 'Back to viewer', exact: true }).click()
-    await page.getByTestId('mode-query').click()
-    const draft = page.getByTestId('custom-query-input')
-    const sql = 'SELECT 123 AS unsaved_draft'
-    await draft.fill(sql)
-
-    const switchToSchema = () => page.evaluate(name => (window as any).__switchSchema(name), FIXTURE.browser)
-    await switchToSchema()
-    const keepEditing = page.getByTestId('query-dialog > keep-editing')
-    await expect(keepEditing).toBeVisible()
-    await keepEditing.click()
-    await expect(draft).toHaveValue(sql)
-    await expect(page.getByTestId('schema-data')).toHaveCount(0)
-
-    await switchToSchema()
-    await page.getByTestId('query-dialog > keep-draft').click()
-    await expect(page.getByTestId('schema-data')).toBeVisible()
-    await page.getByRole('button', { name: 'Back to viewer', exact: true }).click()
-    await expect(draft).toHaveValue(sql)
-    await expect(page.getByTestId('empty-query')).toBeVisible()
-})
-
-test('Back to viewer leaves the Explorer route on History without a Table mode', async ({ page }) => {
+test('the Schema panel retains Data pagination when History opens independently', async ({ page }) => {
     await gotoApp(page)
     await openShell(page, 'browser')
     await seed(page, FIXTURE.browser, '`id` INT PRIMARY KEY, `name` VARCHAR(40)', ['id', 'name'],
@@ -380,13 +354,16 @@ test('Back to viewer leaves the Explorer route on History without a Table mode',
     // The Explorer schema route is the only place that browses a table's rows, and its Data grid is there.
     const region = await openExplorerSchema(page, FIXTURE.browser)
     await expect(region.getByRole('table', { name: 'Data', exact: true }).locator('tbody tr')).toHaveCount(10)
+    await expect(page.getByRole('button', { name: 'Back to viewer' })).toHaveCount(0)
 
-    // Back to viewer is the same viewer the Explorer's open action lands on: History is the default
-    // route now that the legacy Table mode is removed, and no Data grid or Table entry is left behind.
-    await page.getByRole('button', { name: 'Back to viewer' }).click()
-    await expect(page.getByTestId('schema-view')).toHaveCount(0)
-    await expect(page.getByTestId('schema-data')).toHaveCount(0)
-    await expect(page.getByTestId('history-button')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByTestId('history-view')).toBeVisible()
+    await region.getByRole('button', { name: 'Next' }).click()
+    await expect(region.getByText('Page 2', { exact: true })).toBeVisible()
+    await page.evaluate(() => window.postMessage({ type: 'sqlite3-editor-viewer-tab', tab: 'history' }, '*'))
+    // A history route cannot replace or reset this independent Schema tab.
+    await expect(region.getByRole('table', { name: 'Data', exact: true }).locator('tbody tr')).toHaveCount(2)
+    await expect(region.getByText('Page 2', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('history-view')).toHaveCount(0)
     await expect(page.getByTestId('mode-table')).toHaveCount(0)
+    await expect(page.getByRole('tablist')).toHaveCount(0)
+    await expect(page.getByTestId('custom-query-input')).toHaveCount(0)
 })

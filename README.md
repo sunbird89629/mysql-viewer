@@ -73,11 +73,11 @@ in the notebook editor, outside the `.sql` file.
 
 ## Query history
 
-In VS Code, **Connect to MySQL** opens **Recent queries** for the selected connection. Successful
-queries from **SQL Editor**, **SQL Notebook**, and **Custom query** appear there with their execution
-time, duration, and row count. Select a query to preview it. Select **Open in SQL Editor** to edit
-or run it manually. Use **Custom query** for an in-panel query. Use **SQL Editor** for a new draft.
-Use **Show Query History** to reopen the panel for an active connection.
+In VS Code, select **Query History** in **Database Explorer** to open a separate editor tab for the
+selected connection. Successful queries from **SQL Editor** and **SQL Notebook** appear with their
+execution time, duration, and row count. Select a query to preview it. Select **Open in SQL Editor**
+to open the saved SQL for review or manual execution. Use **SQL Editor** in the sidebar to open the
+connection's SQL document. **Show Query History** in the command palette also opens this page.
 
 - In the standalone web viewer, **History** records successful `Custom query` statements and clicking
   an entry runs it again in that viewer.
@@ -146,8 +146,8 @@ same value you would write after `-L`. Set `ssh.port` only when `~/.ssh/config` 
 fix the SSH port. The extension does not read a passphrase prompt: unlock the key in your agent and
 accept the host key once with a normal `ssh` login before the first connection.
 
-Run **MySQL Viewer: Connect to MySQL** from the command palette and pick a connection. A session
-opens in a new tab. Use **MySQL Viewer: Disconnect** to close the connection.
+Run **MySQL Viewer: Connect to MySQL** from the command palette and pick a connection.
+**Database Explorer** shows the selected connection. Use **MySQL Viewer: Disconnect** to close it.
 
 ## Development
 

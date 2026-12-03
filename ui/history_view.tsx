@@ -7,8 +7,8 @@ const time = (executedAt: number) => new Date(executedAt).toLocaleString()
 const duration = (ms: number) => ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
 const UNDO_MS = 3_000
 
-/** Lists executed queries and replays the selected one. History is stored, results are not. */
-export const HistoryView = (props: { onReplay: (entry: HistoryEntry) => void, onOpen?: (sql: string) => void }) => {
+/** Lists executed queries and replays the selected one, or previews it when the host has an SQL editor. */
+export const HistoryView = (props: { onReplay?: (entry: HistoryEntry) => void, onOpen?: (sql: string) => void, label?: string }) => {
     const currentEntries = useHistoryStore((s) => s.entries)
     const previousEntries = useHistoryStore((s) => s.previousEntries)
     const remove = useHistoryStore((s) => s.remove)
@@ -67,7 +67,7 @@ export const HistoryView = (props: { onReplay: (entry: HistoryEntry) => void, on
             ev.stopPropagation()
             const entry = visible[Math.max(index, 0)]
             if (entry === undefined) { return }
-            if (!previewMode) { props.onReplay(entry) }
+            if (!previewMode) { props.onReplay?.(entry) }
             else if (selected === undefined) { setSelectedAt(entry.executedAt) }
             else if (!showPrevious && !entry.truncated) { props.onOpen?.(entry.sql) }
         } else if ((ev.key === "Delete" || ev.key === "Backspace") && index >= 0 && !showPrevious) {
@@ -80,8 +80,9 @@ export const HistoryView = (props: { onReplay: (entry: HistoryEntry) => void, on
     return <section class={previewMode ? "history-view history-preview-mode" : "history-view"} data-testid="history-view">
         <div class="history-heading">
             <div>
-                <h2>{showPrevious ? "Previous workspace history" : previewMode ? "Recent queries" : "Query history"}</h2>
+                <h2>{showPrevious ? "Previous workspace history" : previewMode ? "Query History" : "Query history"}</h2>
                 <p>
+                    {props.label !== undefined && <span data-testid="history-connection">{props.label}<span class="history-sep"> · </span></span>}
                     <span data-testid="history-count">{entries.length}</span> saved {entries.length === 1 ? "query" : "queries"}
                     {needle !== "" && <span data-testid="history-match"> · {visible.length} / {entries.length} matching</span>}
                 </p>
@@ -116,7 +117,7 @@ export const HistoryView = (props: { onReplay: (entry: HistoryEntry) => void, on
         {entries.length === 0
             ? <div class="viewer-empty" data-testid="history-empty">
                 <strong>No queries yet</strong>
-                <p>{previewMode ? "Successful queries from SQL Editor and Custom query appear here." : "Run a statement in Custom query mode; the ones that succeed appear here."}</p>
+                <p>{previewMode ? "Successful queries from SQL Editor and SQL Notebook appear here." : "Run a statement in Custom query mode; the ones that succeed appear here."}</p>
             </div>
             : visible.length === 0
                 ? <div class="viewer-empty" data-testid="history-no-match">
@@ -126,7 +127,7 @@ export const HistoryView = (props: { onReplay: (entry: HistoryEntry) => void, on
                 </div>
                 : <div class={previewMode ? "history-split" : undefined}><ol class="history-list" ref={listRef} tabIndex={0} aria-label="Saved queries" data-testid="history-list" onKeyDown={onKeyDown}>
                     {visible.map((entry, index) => <li class="history-item" data-testid="history-item" data-active={entry === activeRow} key={entry.executedAt}>
-                        <button type="button" class="history-replay" onClick={() => { if (previewMode) { setSelectedAt(entry.executedAt) } else { props.onReplay(entry) } }} data-testid={previewMode ? "history-preview-entry" : "history-replay"} aria-pressed={previewMode ? entry === selected : undefined} title={previewMode ? "Preview statement" : "Run this statement again"}>
+                        <button type="button" class="history-replay" onClick={() => { if (previewMode) { setSelectedAt(entry.executedAt) } else { props.onReplay?.(entry) } }} data-testid={previewMode ? "history-preview-entry" : "history-replay"} aria-pressed={previewMode ? entry === selected : undefined} title={previewMode ? "Preview statement" : "Run this statement again"}>
                             <code class="history-sql">{summarize(entry.sql)}</code>
                             <span class="history-meta">
                                 <span>{entry.database}</span>
@@ -140,7 +141,7 @@ export const HistoryView = (props: { onReplay: (entry: HistoryEntry) => void, on
                             </span>
                         </button>
                         {!showPrevious && <span class="history-side">
-                            {!previewMode && <button type="button" class="history-icon" aria-label="Run again" title="Run again" onClick={() => props.onReplay(entry)}>↻</button>}
+                            {!previewMode && <button type="button" class="history-icon" aria-label="Run again" title="Run again" onClick={() => props.onReplay?.(entry)}>↻</button>}
                             <button type="button" class="history-icon history-delete" aria-label="Delete this entry" title="Delete this entry" onClick={() => deleteAt(index)} data-testid="history-delete">×</button>
                         </span>}
                     </li>)}

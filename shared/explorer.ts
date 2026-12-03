@@ -8,5 +8,7 @@ export type ExplorerConnection = {
     connected: boolean
     generation: number
 }
-export type ExplorerAction = "ready" | "settings" | "connect" | "disconnect" | "refresh" | "tables" | "structure" | "open"
+export type ExplorerAction = "ready" | "settings" | "connect" | "disconnect" | "refresh" | "tables" | "structure" | "open" | "openSqlEditor" | "openHistory"
 export type ExplorerRequest = { id: number, action: ExplorerAction, key?: string, generation?: number, table?: string }
+/** A routine publish keeps the webview's selection; `selectKey` asks it to switch to one connection. */
+export type ExplorerConnections = { type: "connections", items: ExplorerConnection[], selectKey?: string }

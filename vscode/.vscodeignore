@@ -8,6 +8,7 @@ build-extension.cjs
 .gitignore
 node_modules
 extension.ts
+extension-panels-test.cjs
 csp.ts
 mysql-client.ts
 mysql-guard.ts

@@ -1,7 +1,7 @@
 import vscode from "vscode"
 import { getTableList, getColumns, getIndexes } from "../shared/mysql-metadata"
 import type { MetadataQuery, TableListItem } from "../shared/mysql-metadata"
-import type { ExplorerConnection, ExplorerRequest, Structure } from "../shared/explorer"
+import type { ExplorerConnection, ExplorerConnections, ExplorerRequest, Structure } from "../shared/explorer"
 import { withCsp } from "./csp"
 
 /** One cache per session generation. Failed requests do not poison later retries. */
@@ -34,12 +34,30 @@ type Deps = {
     disconnect(key: string): Promise<void>
     refresh(key: string): void
     open(key: string, table: string): Promise<void>
+    openSqlEditor(key: string): Promise<void>
+    openHistory(key: string): Promise<void>
 }
 
 export const registerExplorer = (context: vscode.ExtensionContext, deps: Deps) => {
     let current: vscode.WebviewView | undefined
+    let readyView: vscode.WebviewView | undefined
     let navigation = 0
-    const publish = () => { void current?.webview.postMessage({ type: "connections", items: deps.connections() }) }
+    let requestedSelection: { key: string } | undefined
+    const publish = (selectKey?: string) => {
+        if (selectKey !== undefined) {
+            requestedSelection = { key: selectKey }
+            // The Webview can exist before its script is ready to receive the selection.
+            void vscode.commands.executeCommand("sqlite3-editor.databaseExplorer.focus")
+        }
+        const view = current
+        if (view === undefined || view !== readyView) { return }
+        const selected = requestedSelection
+        const message: ExplorerConnections = { type: "connections", items: deps.connections(),
+            ...(selected === undefined ? {} : { selectKey: selected.key }) }
+        void view.webview.postMessage(message).then(delivered => {
+            if (delivered && view === current && requestedSelection === selected) { requestedSelection = undefined }
+        }, () => undefined)
+    }
     context.subscriptions.push(vscode.window.registerWebviewViewProvider("sqlite3-editor.databaseExplorer", {
         async resolveWebviewView(view) {
             current = view
@@ -52,7 +70,7 @@ export const registerExplorer = (context: vscode.ExtensionContext, deps: Deps) =
                     if (current === view) { void webview.postMessage({ type: "reply", id: request.id, data, error }) }
                 }
                 try {
-                    if (request.action === "ready") { publish(); reply(); return }
+                    if (request.action === "ready") { readyView = view; publish(); reply(); return }
                     if (request.action === "settings") {
                         await vscode.commands.executeCommand("workbench.action.openSettings", "sqlite3-editor.mysqlConnections"); reply(); return
                     }
@@ -60,6 +78,14 @@ export const registerExplorer = (context: vscode.ExtensionContext, deps: Deps) =
                     if (!entry || entry.generation !== request.generation) { reply(undefined, "Connection changed. Try again."); return }
                     const key = entry.key
                     if (request.action === "connect") { await deps.connect(key); reply(); return }
+                    if (request.action === "openSqlEditor" || request.action === "openHistory") {
+                        if (!entry.connected || !deps.catalog(key)) { reply(undefined, "Connection is closed."); return }
+                        // A slow table lookup must not take focus after the user chooses an editor.
+                        navigation++
+                        if (request.action === "openSqlEditor") { await deps.openSqlEditor(key) } else { await deps.openHistory(key) }
+                        reply();
+                        return
+                    }
                     const catalog = deps.catalog(key)
                     if (!catalog) { reply(undefined, "Connection is closed."); return }
                     switch (request.action) {
@@ -86,7 +112,13 @@ export const registerExplorer = (context: vscode.ExtensionContext, deps: Deps) =
                     reply(undefined, request.action === "connect" ? "Connection failed. Check the connection settings and try again." : "Could not complete the request. Check the connection and permissions, then retry.")
                 }
             })
-            view.onDidDispose(() => { listener.dispose(); if (current === view) { current = undefined } })
+            const visibility = view.onDidChangeVisibility(() => { if (view.visible && view === current) { publish() } })
+            view.onDidDispose(() => {
+                listener.dispose()
+                visibility.dispose()
+                if (current === view) { current = undefined }
+                if (readyView === view) { readyView = undefined }
+            })
             const body = Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(root, "explorer.html"))).toString("utf8")
             if (current !== view) { return }
             webview.html = withCsp(body.replace(/((?:src|href)=")\/([^"]+)(")/g, (_, start, asset, end) => start + webview.asWebviewUri(vscode.Uri.joinPath(root, asset)) + end), webview)

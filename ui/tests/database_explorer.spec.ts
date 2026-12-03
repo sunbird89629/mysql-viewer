@@ -28,10 +28,10 @@ const installBridge = (page: Page) => page.addInitScript(() => {
     }
     const sessions = () => JSON.parse(sessionStorage.getItem('explorer-sessions') ?? '{}') as Record<string, number>
     const save = (value: Record<string, number>) => sessionStorage.setItem('explorer-sessions', JSON.stringify(value))
-    const publish = () => {
+    const publish = (selectKey?: string) => {
         const open = sessions()
         const items: ExplorerConnection[] = configs.map(c => ({ ...c, connected: c.key in open, generation: open[c.key] ?? 0 }))
-        window.postMessage({ type: 'connections', items }, '*')
+        window.postMessage({ type: 'connections', items, ...(selectKey === undefined ? {} : { selectKey }) }, '*')
     }
     if (!sessionStorage.getItem('explorer-bridge')) {
         sessionStorage.setItem('explorer-bridge', '1')
@@ -72,10 +72,16 @@ const installBridge = (page: Page) => page.addInitScript(() => {
                 respond(() => window.postMessage({ type: 'reply', id: m.id, data, error }, '*'))
             } else if (m.action === 'open') {
                 respond(() => window.postMessage({ type: 'reply', id: m.id }, '*'))
+            } else if (m.action === 'openSqlEditor' || m.action === 'openHistory') {
+                respond(() => window.postMessage({ type: 'reply', id: m.id }, '*'))
             } else {
                 window.postMessage({ type: 'reply', id: m.id, error: 'Unknown action' }, '*')
             }
         },
+    })
+    Object.assign(window, {
+        publishExplorerConnections: () => publish(),
+        selectExplorerConnection: (key: string) => publish(key),
     })
 })
 
@@ -90,6 +96,8 @@ test('single-column table list, sessions and restoration at sidebar width', asyn
     const connection = page.getByLabel('Connection')
     const filter = page.getByRole('searchbox', { name: 'Filter tables' })
     const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const editorButton = button('SQL Editor')
+    const historyButton = button('Query History')
     const hold = (id: string) => page.evaluate(request => (window as any).holdExplorerRequest(request), id)
     const release = async (id: string) => {
         expect(await page.evaluate(request => (window as any).releaseExplorerRequest(request), id)).toBe(true)
@@ -99,8 +107,28 @@ test('single-column table list, sessions and restoration at sidebar width', asyn
     await expect(connection).toHaveValue('east')
     await expect(page.getByText('○ Offline', { exact: true })).toBeVisible()
     await expect(button('Connect')).toBeVisible()
+    await expect(editorButton).toBeDisabled()
+    await expect(historyButton).toBeDisabled()
     expect(await requests(page, 'connect')).toHaveLength(0)
     expect(await requests(page, 'tables')).toHaveLength(0)
+
+    // The two panel actions sit between the connection controls and the table filter.
+    const order = await page.evaluate(() => {
+        const children = [...document.querySelector('main')!.children]
+        return {
+            toolbar: children.findIndex(child => child.classList.contains('toolbar')),
+            actions: children.findIndex(child => child.classList.contains('explorer-actions')),
+            search: children.findIndex(child => child.matches('input[type="search"]')),
+        }
+    })
+    expect(order.toolbar).toBeLessThan(order.actions)
+    expect(order.actions).toBeLessThan(order.search)
+    // The prototype's dashed outline is not part of the final Explorer.
+    const actionsStyle = await page.locator('.explorer-actions').evaluate(element => {
+        const style = getComputedStyle(element)
+        return { borderStyle: style.borderTopStyle, radius: style.borderTopLeftRadius }
+    })
+    expect(actionsStyle).toEqual({ borderStyle: 'none', radius: '0px' })
 
     // Choosing a profile is not a connection either.
     await connection.selectOption('west')
@@ -117,6 +145,20 @@ test('single-column table list, sessions and restoration at sidebar width', asyn
     await expect(page.getByText('View', { exact: true })).toBeVisible()
     expect((await requests(page, 'connect')).map(request => request.key)).toEqual(['east'])
     expect(await requests(page, 'structure')).toHaveLength(0)
+
+    // Both actions are available for the connected session and only open its panel.
+    const tablesBeforeActions = (await requests(page, 'tables')).length
+    await expect(editorButton).toBeEnabled()
+    await expect(historyButton).toBeEnabled()
+    await editorButton.click()
+    await expect.poll(async () => (await requests(page, 'openSqlEditor')).length).toBe(1)
+    expect(await requests(page, 'openSqlEditor')).toMatchObject([{ key: 'east', generation: 1 }])
+    await historyButton.click()
+    await expect.poll(async () => (await requests(page, 'openHistory')).length).toBe(1)
+    expect(await requests(page, 'openHistory')).toMatchObject([{ key: 'east', generation: 1 }])
+    expect(await requests(page, 'tables')).toHaveLength(tablesBeforeActions)
+    expect(await requests(page, 'structure')).toHaveLength(0)
+    expect(await requests(page, 'open')).toHaveLength(0)
 
     // Filtering is case-insensitive; clicking a name opens the existing schema view.
     await filter.fill('CuSt')
@@ -145,6 +187,20 @@ test('single-column table list, sessions and restoration at sidebar width', asyn
     await expect(page.getByText('shop · 3', { exact: true })).toBeVisible()
     await expect(button('customers')).toHaveAttribute('aria-current', 'true')
     expect(await requests(page, 'disconnect')).toHaveLength(0)
+
+    // A routine publish keeps the chosen connection and selected table.
+    await page.evaluate(() => (window as any).publishExplorerConnections())
+    await expect(connection).toHaveValue('east')
+    await expect(button('customers')).toHaveAttribute('aria-current', 'true')
+
+    // Command-connect selects its connection in the Explorer and keeps the filter.
+    await page.evaluate(() => (window as any).selectExplorerConnection('west'))
+    await expect(connection).toHaveValue('west')
+    await expect(filter).toHaveValue('CuSt')
+    await expect(page.getByText('analytics · 2', { exact: true })).toBeVisible()
+    await connection.selectOption('east')
+    await expect(page.getByText('shop · 3', { exact: true })).toBeVisible()
+    await expect(button('customers')).toHaveAttribute('aria-current', 'true')
 
     // Each connection keeps its own pending action while the user switches between sessions.
     await hold('refresh:east')
@@ -191,6 +247,19 @@ test('single-column table list, sessions and restoration at sidebar width', asyn
     await expect(button('orders')).not.toHaveAttribute('aria-current', 'true')
     await expect(button('customers')).toHaveAttribute('aria-current', 'true')
 
+    // A delayed panel reply from the session the user left cannot surface an error.
+    await hold('openHistory:east')
+    await historyButton.click()
+    await expect.poll(async () => (await requests(page, 'openHistory')).length).toBe(2)
+    await connection.selectOption('west')
+    await expect(button('invoices')).toBeVisible()
+    await release('openHistory:east')
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(connection).toHaveValue('west')
+    await connection.selectOption('east')
+    await expect(button('orders')).toBeVisible()
+    await expect(button('customers')).toHaveAttribute('aria-current', 'true')
+
     // Filter, active session and selected table survive webview recreation without connecting.
     await filter.fill('CuSt')
     await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('tree') ?? '{}').filter)).toBe('CuSt')
@@ -214,6 +283,8 @@ test('single-column table list, sessions and restoration at sidebar width', asyn
     // Disconnect only the active session; the other session remains connected.
     await page.getByRole('button', { name: 'Disconnect', exact: true }).click()
     await expect(page.getByText('○ Offline', { exact: true })).toBeVisible()
+    await expect(editorButton).toBeDisabled()
+    await expect(historyButton).toBeDisabled()
     await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'invoices', exact: true })).toHaveCount(0)
     expect((await requests(page, 'disconnect')).map(request => request.key)).toEqual(['west'])

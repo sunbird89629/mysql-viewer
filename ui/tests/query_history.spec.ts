@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { gotoApp, seed } from './helpers'
+import { APP_ORIGIN, gotoApp, installPanelHost, seed } from './helpers'
 
 /** The development server keeps the workspace state between tests, so each test starts empty. */
 const resetHistory = async (page: import('@playwright/test').Page) => {
@@ -200,4 +200,102 @@ test('the history rules are pure functions: dedupe, limits and truncation', asyn
     expect(result.hugeBytes).toBeLessThanOrEqual(256 * 1024)
     expect(result.summary.endsWith('…')).toBe(true)
     expect(result.summary).not.toContain('\n')
+})
+
+
+type PanelEntry = {
+    sql: string
+    database: string
+    executedAt: number
+    durationMs: number
+    rows: number
+    truncated: boolean
+}
+
+const panelEntry = (sql: string, executedAt: number, extra: Partial<PanelEntry> = {}): PanelEntry =>
+    ({ sql, database: 'viewer_test', executedAt, durationMs: 4, rows: 2, truncated: false, ...extra })
+
+/**
+ * The extension panel has no in-page query box: its History route lists the connection's saved
+ * statements and previews the selected SQL for the host's SQL editor.
+ */
+test('the panel preview retains prior workspace records and opens SQL without running it', async ({ page }) => {
+    const recent = panelEntry('SELECT id FROM runs ORDER BY id', 20)
+    const legacy = panelEntry('SELECT * FROM legacy_runs', 10)
+    await installPanelHost(page, { entries: [recent], previous: [legacy] })
+    await page.goto(APP_ORIGIN + '/')
+
+    // The connection's own history and the records saved before history was linked both survive.
+    await expect(page.getByTestId('history-count')).toHaveText('1')
+    await expect(page.getByTestId('history-item')).toContainText('SELECT id FROM runs')
+    const previous = page.getByRole('button', { name: 'Previous history' })
+    await expect(previous).toBeVisible()
+    await previous.click()
+    await expect(page.getByRole('heading', { name: 'Previous workspace history' })).toBeVisible()
+    await expect(page.getByTestId('history-item')).toContainText('SELECT * FROM legacy_runs')
+    await page.getByTestId('history-preview-entry').click()
+    await expect(page.getByTestId('history-preview')).toContainText('SELECT * FROM legacy_runs')
+    // A prior record always copies; it has no connection to open a statement for.
+    await expect(page.getByRole('button', { name: 'Open in SQL Editor' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Copy SQL' })).toBeVisible()
+
+    // Back to the current connection's list, which previews and opens without executing.
+    await page.getByRole('button', { name: 'Back to recent queries' }).click()
+    await page.getByTestId('history-preview-entry').click()
+    await expect(page.getByTestId('history-preview')).toContainText('SELECT id FROM runs')
+    await page.getByTestId('history-open-sql').click()
+
+    const calls = await page.evaluate(() => (window as any).__hostCalls as { path: string, body?: { prefill?: string } }[])
+    const opened = calls.filter((call) => call.path === '/openNativeQuery')
+    expect(opened).toHaveLength(1)
+    expect(opened[0]!.body?.prefill).toBe(recent.sql)
+    // Opening the preview is a prefill only: no statement was sent to the database.
+    expect(calls.filter((call) => call.path === '/query')).toHaveLength(0)
+})
+
+test('the panel keeps search, delete with undo and clear', async ({ page }) => {
+    await installPanelHost(page, { entries: [panelEntry('SELECT id FROM runs', 30), panelEntry('SELECT * FROM jobs', 20)] })
+    await page.goto(APP_ORIGIN + '/')
+    await expect(page.getByTestId('history-item')).toHaveCount(2)
+
+    // Filtering is client-side and offers a way back to the whole list.
+    await page.getByTestId('history-filter').fill('SELECT id')
+    await expect(page.getByTestId('history-item')).toHaveCount(1)
+    await expect(page.getByTestId('history-match')).toContainText('1 / 2')
+    await page.getByTestId('history-filter').fill('nothing matches this')
+    await expect(page.getByTestId('history-no-match')).toBeVisible()
+    await page.getByTestId('history-clear-filter').click()
+    await expect(page.getByTestId('history-item')).toHaveCount(2)
+
+    // Deleting is written to the connection's history and can be undone into the same position.
+    await page.getByTestId('history-delete').first().click()
+    await expect(page.getByTestId('history-item')).toHaveCount(1)
+    await expect(page.getByTestId('history-undo')).toBeVisible()
+    await page.getByTestId('history-undo-button').click()
+    await expect(page.getByTestId('history-item')).toHaveCount(2)
+    await expect(page.getByTestId('history-item').first()).toContainText('SELECT id FROM runs')
+
+    // Clearing asks first; cancelling keeps everything, confirming empties the list.
+    await page.getByTestId('history-clear').click()
+    await page.getByTestId('history-clear-cancel').click()
+    await expect(page.getByTestId('history-item')).toHaveCount(2)
+    await page.getByTestId('history-clear').click()
+    await page.getByTestId('history-clear-confirm').click()
+    await expect(page.getByTestId('history-empty')).toBeVisible()
+    await expect(page.getByTestId('history-count')).toHaveText('0')
+})
+
+test('a truncated panel entry is copied instead of opened', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: APP_ORIGIN })
+    const truncated = panelEntry(`SELECT * FROM runs WHERE payload LIKE '%${'x'.repeat(200)}%'`, 40, { truncated: true })
+    await installPanelHost(page, { entries: [truncated] })
+    await page.goto(APP_ORIGIN + '/')
+
+    await expect(page.getByTestId('history-item')).toContainText('truncated')
+    await page.getByTestId('history-preview-entry').click()
+    // A statement saved only in part cannot be opened as a runnable document; it is copied whole.
+    await expect(page.getByTestId('history-preview')).toContainText('Only the first 8,000 characters were saved.')
+    await expect(page.getByTestId('history-open-sql')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Copy SQL' }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(truncated.sql)
 })
