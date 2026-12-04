@@ -33,6 +33,8 @@ If the connection is offline, select **Connect** to open its database.
 
 - Use **Filter tables** to find a table or view in the selected database.
 - Select a table or view to see its Data, Columns, and Indexes in the editor.
+- Select **Schema Diagram** to see the tables and declared foreign keys in the current database.
+- Select **Show in Diagram** on a table's structure page to see its direct relationships. Select a line in the diagram to see the related columns.
 - Use **Refresh** to update the list after a schema change.
 - Use **Disconnect** to close the selected session and its SSH tunnel.
 

@@ -1,0 +1,902 @@
+/* Scoped styles for the read-only schema diagram. Flat VS Code surfaces, 0px radius. */
+
+.schema-diagram {
+    --sd-bg: var(--vscode-editor-background, #1e1e1e);
+    --sd-panel: var(--vscode-sideBar-background, #252526);
+    --sd-widget: var(--vscode-editorWidget-background, #2d2d2d);
+    --sd-border: var(--vscode-panel-border, var(--vscode-contrastBorder, #3c3c3c));
+    --sd-text: var(--vscode-editor-foreground, #cccccc);
+    --sd-dim: var(--vscode-descriptionForeground, #9d9d9d);
+    --sd-focus: var(--vscode-focusBorder, #4daafc);
+    --sd-selection: var(--vscode-list-activeSelectionBackground, #04395e);
+    --sd-hover: var(--vscode-list-hoverBackground, rgba(128, 128, 128, .16));
+    --sd-button: var(--vscode-button-background, #0e639c);
+    --sd-button-text: var(--vscode-button-foreground, #ffffff);
+    --sd-button-hover: var(--vscode-button-hoverBackground, #1177bb);
+    --sd-button-secondary: var(--vscode-button-secondaryBackground, transparent);
+    --sd-button-secondary-text: var(--vscode-button-secondaryForeground, var(--vscode-foreground, #cccccc));
+    --sd-button-secondary-hover: var(--vscode-button-secondaryHoverBackground, var(--sd-hover));
+    --sd-input: var(--vscode-input-background, #2d2d2d);
+    --sd-input-text: var(--vscode-input-foreground, #cccccc);
+    --sd-input-border: var(--vscode-input-border, var(--sd-border));
+    --sd-error: var(--vscode-errorForeground, #f48771);
+    --sd-warn: var(--vscode-editorWarning-foreground, #d7ba7d);
+    --sd-link: var(--vscode-textLink-foreground, #3794ff);
+    --sd-edge: var(--vscode-editorLineNumber-foreground, #6a6a6a);
+    --sd-edge-active: var(--vscode-focusBorder, #4daafc);
+    --sd-mono: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    --sd-ui: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    color: var(--sd-text);
+    background: var(--sd-bg);
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    font: var(--vscode-font-size, 13px)/1.45 var(--sd-ui);
+}
+
+.schema-diagram *,
+.schema-diagram *::before,
+.schema-diagram *::after {
+    box-sizing: border-box;
+}
+
+.schema-diagram h2,
+.schema-diagram h3,
+.schema-diagram h4 {
+    margin: 0;
+    font-weight: 600;
+}
+
+.schema-diagram button,
+.schema-diagram input {
+    border-radius: 0;
+    font: inherit;
+}
+
+.schema-diagram button:focus-visible,
+.schema-diagram input:focus-visible,
+.schema-diagram .sd-viewport:focus-visible {
+    outline: 1px solid var(--sd-focus);
+    outline-offset: 1px;
+}
+
+/* Header and toolbar */
+
+.sd-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--sd-border);
+    background: var(--sd-bg);
+}
+
+.sd-heading {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+}
+
+.sd-heading h2 {
+    font-size: 1.05em;
+    white-space: nowrap;
+}
+
+.sd-sub {
+    color: var(--sd-dim);
+    font-size: .92em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sd-header .sd-button {
+    margin-left: auto;
+    flex: none;
+}
+
+.sd-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 24px;
+    padding: 3px 9px;
+    border: 1px solid var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
+    color: var(--sd-button-text);
+    background: var(--sd-button);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.sd-button:hover {
+    background: var(--sd-button-hover);
+}
+
+.sd-button.secondary {
+    color: var(--sd-button-secondary-text);
+    background: var(--sd-button-secondary);
+    border-color: var(--sd-border);
+}
+
+.sd-button.secondary:hover {
+    background: var(--sd-button-secondary-hover);
+}
+
+.sd-button:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+.sd-button svg {
+    width: 13px;
+    height: 13px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.sd-toolbar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-height: 38px;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--sd-border);
+    background: var(--sd-panel);
+}
+
+.sd-seg {
+    display: flex;
+    flex: none;
+    border: 1px solid var(--sd-border);
+}
+
+.sd-seg button {
+    min-height: 24px;
+    padding: 2px 9px;
+    border: 0;
+    color: var(--sd-text);
+    background: var(--sd-widget);
+    cursor: pointer;
+    font-size: .92em;
+}
+
+.sd-seg button + button {
+    border-left: 1px solid var(--sd-border);
+}
+
+.sd-seg button:hover {
+    background: var(--sd-hover);
+}
+
+.sd-seg button[aria-pressed="true"] {
+    color: var(--vscode-list-activeSelectionForeground, #ffffff);
+    background: var(--sd-selection);
+}
+
+.sd-seg button:disabled {
+    opacity: .5;
+    cursor: default;
+}
+
+.sd-search {
+    position: relative;
+    flex: 0 1 230px;
+    min-width: 150px;
+}
+
+.sd-search input {
+    width: 100%;
+    min-height: 24px;
+    padding: 3px 8px;
+    border: 1px solid var(--sd-input-border);
+    color: var(--sd-input-text);
+    background: var(--sd-input);
+    font-size: .92em;
+}
+
+.sd-search input::placeholder {
+    color: var(--sd-dim);
+}
+
+.sd-search input:focus {
+    border-color: var(--sd-focus);
+    outline: 1px solid var(--sd-focus);
+    outline-offset: -1px;
+}
+
+.sd-results {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 2px);
+    left: 0;
+    width: max(100%, 260px);
+    max-height: 280px;
+    overflow: auto;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    background: var(--sd-widget);
+    border: 1px solid var(--sd-border);
+}
+
+.sd-results li {
+    margin: 0;
+    padding: 0;
+}
+
+.sd-result {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    width: 100%;
+    padding: 4px 8px;
+    border: 0;
+    color: var(--sd-text);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+}
+
+.sd-result:hover,
+.sd-result:focus-visible {
+    background: var(--sd-hover);
+}
+
+.sd-result-name {
+    font-family: var(--sd-mono);
+    font-size: .92em;
+    overflow-wrap: anywhere;
+}
+
+.sd-result-meta,
+.sd-results-empty {
+    color: var(--sd-dim);
+    font-size: .85em;
+    overflow-wrap: anywhere;
+}
+
+.sd-results-empty {
+    padding: 6px 8px;
+}
+
+.sd-status {
+    min-width: 0;
+    color: var(--sd-dim);
+    font-family: var(--sd-mono);
+    font-size: .85em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sd-spacer {
+    flex: 1 1 8px;
+}
+
+.sd-icon {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--sd-border);
+    color: var(--sd-text);
+    background: var(--sd-widget);
+    cursor: pointer;
+    line-height: 1;
+}
+
+.sd-icon:hover {
+    background: var(--sd-hover);
+}
+
+.sd-zoom {
+    width: 38px;
+    flex: none;
+    color: var(--sd-dim);
+    font-family: var(--sd-mono);
+    font-size: .82em;
+    text-align: center;
+}
+
+.sd-fit {
+    flex: none;
+}
+
+.sd-note {
+    flex: none;
+    margin: 0;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--sd-border);
+    color: var(--sd-warn);
+    background: var(--sd-panel);
+    font-size: .9em;
+    overflow-wrap: anywhere;
+}
+
+/* Canvas and graph surface */
+
+.sd-main {
+    flex: 1 1 auto;
+    display: flex;
+    min-height: 0;
+    min-width: 0;
+}
+
+.sd-viewport {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 240px;
+    overflow: auto;
+    background: var(--sd-bg);
+    cursor: grab;
+    overscroll-behavior: contain;
+}
+
+.sd-viewport.is-panning {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.sd-space {
+    position: relative;
+    min-width: 100%;
+    min-height: 100%;
+}
+
+.sd-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+}
+
+.sd-edges {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.sd-nodes {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.sd-node {
+    position: absolute;
+    display: block;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--sd-border);
+    color: var(--sd-text);
+    background: var(--sd-widget);
+    text-align: left;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.sd-node:hover {
+    border-color: var(--vscode-list-hoverForeground, var(--sd-dim));
+}
+
+.sd-node.is-focus {
+    border-color: var(--sd-focus);
+}
+
+.sd-node.is-selected {
+    outline: 1px solid var(--sd-focus);
+    outline-offset: 1px;
+}
+
+.sd-node:focus-visible {
+    outline: 2px solid var(--sd-focus);
+    outline-offset: 1px;
+}
+
+.sd-node.is-match {
+    outline: 1px solid var(--sd-warn);
+    outline-offset: 1px;
+}
+
+.sd-node.is-dim {
+    opacity: .42;
+}
+
+.sd-node-head {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 7px;
+    border-bottom: 1px solid var(--sd-border);
+    font-family: var(--sd-mono);
+    font-size: .9em;
+    font-weight: 600;
+}
+
+.sd-node.is-focus .sd-node-head {
+    color: var(--vscode-list-activeSelectionForeground, #ffffff);
+    background: var(--sd-selection);
+}
+
+.sd-node-name {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sd-node-count {
+    flex: none;
+    color: var(--sd-dim);
+    font-size: .78em;
+    font-weight: 400;
+}
+
+.sd-node.is-focus .sd-node-count {
+    color: inherit;
+    opacity: .85;
+}
+
+.sd-focus-tag {
+    flex: none;
+    padding: 0 3px;
+    border: 1px solid currentColor;
+    color: inherit;
+    font-family: var(--sd-ui);
+    font-size: .72em;
+    font-weight: 400;
+    line-height: 1.35;
+}
+
+.sd-node-cols {
+    display: block;
+    padding: 4px 0;
+}
+
+.sd-node-col {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 19px;
+    padding: 0 7px;
+    font-family: var(--sd-mono);
+    font-size: .85em;
+    line-height: 19px;
+}
+
+.sd-node-col-name {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sd-node-col-type {
+    flex: 0 1 auto;
+    max-width: 42%;
+    color: var(--sd-dim);
+    font-size: .88em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sd-glyph {
+    width: 18px;
+    flex: none;
+    color: var(--sd-dim);
+    font-size: .78em;
+    font-weight: 600;
+}
+
+.sd-glyph.pk {
+    color: var(--sd-warn);
+}
+
+.sd-glyph.fk {
+    color: var(--sd-link);
+}
+
+.sd-node-more {
+    display: block;
+    height: 19px;
+    padding: 0 7px;
+    color: var(--sd-dim);
+    font-size: .8em;
+    line-height: 19px;
+}
+
+/* Edges are SVG; the wide transparent hit path keeps keyboard and pointer selection usable. */
+
+.sd-edge-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 16;
+    pointer-events: stroke;
+    cursor: pointer;
+}
+
+.sd-edge-line {
+    fill: none;
+    stroke: var(--sd-edge);
+    stroke-width: 1.4;
+    pointer-events: none;
+}
+
+.sd-edge-label {
+    pointer-events: all;
+    cursor: pointer;
+}
+
+.sd-edge-label-bg {
+    fill: var(--sd-bg);
+    stroke: var(--sd-border);
+    stroke-width: 1;
+}
+
+.sd-edge-text {
+    fill: var(--sd-dim);
+    font-family: var(--sd-mono);
+    font-size: 10.5px;
+}
+
+.sd-arrow-head {
+    fill: var(--sd-edge);
+}
+
+.sd-arrow-head.active {
+    fill: var(--sd-edge-active);
+}
+
+.sd-edge.is-highlight .sd-edge-line {
+    stroke: var(--sd-link);
+    stroke-width: 1.8;
+}
+
+.sd-edge.is-highlight .sd-edge-label-bg {
+    stroke: var(--sd-link);
+}
+
+.sd-edge.is-highlight .sd-edge-text {
+    fill: var(--sd-text);
+}
+
+.sd-edge.is-selected .sd-edge-line {
+    stroke: var(--sd-focus);
+    stroke-width: 2.4;
+}
+
+.sd-edge.is-selected .sd-edge-label-bg {
+    fill: var(--sd-selection);
+    stroke: var(--sd-focus);
+}
+
+.sd-edge.is-selected .sd-edge-text {
+    fill: var(--vscode-list-activeSelectionForeground, #ffffff);
+}
+
+.sd-edge.is-dim {
+    opacity: .32;
+}
+
+.sd-edge:focus-visible {
+    outline: none;
+}
+
+.sd-edge:focus-visible .sd-edge-hit {
+    stroke: rgba(77, 170, 252, .35);
+}
+
+/* Inspector */
+
+.sd-inspector {
+    flex: 0 0 300px;
+    min-width: 240px;
+    max-width: 340px;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    border-left: 1px solid var(--sd-border);
+    background: var(--sd-panel);
+}
+
+.sd-inspector-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--sd-border);
+    color: var(--sd-dim);
+    font-size: .8em;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+}
+
+.sd-kind {
+    margin-left: auto;
+    padding: 0 4px;
+    border: 1px solid var(--sd-border);
+    color: var(--sd-text);
+    font-family: var(--sd-mono);
+    font-size: 1em;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.sd-inspector-body {
+    padding: 10px;
+    min-width: 0;
+}
+
+.sd-inspector-title {
+    color: var(--sd-text);
+    font-family: var(--sd-mono);
+    font-size: 1em;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.sd-inspector-sub {
+    margin: 2px 0 9px;
+    color: var(--sd-dim);
+    font-size: .88em;
+    overflow-wrap: anywhere;
+}
+
+.sd-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 8px 0 10px;
+}
+
+.sd-section {
+    margin-top: 12px;
+}
+
+.sd-section h4 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 5px;
+    color: var(--sd-dim);
+    font-size: .78em;
+    font-weight: 400;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+}
+
+.sd-count {
+    margin-left: auto;
+    color: var(--sd-dim);
+    font-family: var(--sd-mono);
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.sd-table-scroll {
+    max-height: 260px;
+    overflow: auto;
+    border: 1px solid var(--sd-border);
+    background: var(--sd-bg);
+}
+
+.sd-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--sd-mono);
+    font-size: .82em;
+}
+
+.sd-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 3px 5px;
+    border-bottom: 1px solid var(--sd-border);
+    color: var(--sd-dim);
+    background: var(--sd-widget);
+    font-weight: 400;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.sd-table td {
+    padding: 3px 5px;
+    border-bottom: 1px solid var(--sd-border);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.sd-table tr:last-child td {
+    border-bottom: 0;
+}
+
+.sd-ident {
+    overflow-wrap: anywhere;
+}
+
+.sd-type {
+    color: var(--sd-dim);
+}
+
+.sd-default {
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sd-empty {
+    margin: 0;
+    padding: 6px 8px;
+    border: 1px dashed var(--sd-border);
+    color: var(--sd-dim);
+    font-size: .86em;
+    overflow-wrap: anywhere;
+}
+
+.sd-fk-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.sd-fk-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    padding: 3px 5px;
+    border: 1px solid var(--sd-border);
+    color: var(--sd-text);
+    background: var(--sd-widget);
+    font-family: var(--sd-mono);
+    font-size: .82em;
+    text-align: left;
+    cursor: pointer;
+}
+
+.sd-fk-row:hover {
+    background: var(--sd-hover);
+}
+
+.sd-fk-row[aria-current="true"] {
+    border-color: var(--sd-focus);
+    background: var(--sd-selection);
+    color: var(--vscode-list-activeSelectionForeground, #ffffff);
+}
+
+.sd-dir {
+    flex: none;
+    padding: 0 3px;
+    border: 1px solid var(--sd-border);
+    color: var(--sd-dim);
+    font-size: .8em;
+}
+
+.sd-fk-map {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sd-fk-other {
+    flex: 0 1 auto;
+    color: var(--sd-dim);
+    font-size: .9em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Status bar and empty state */
+
+.sd-statusbar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    min-height: 24px;
+    padding: 3px 10px;
+    border-top: 1px solid var(--sd-border);
+    color: var(--sd-dim);
+    background: var(--sd-panel);
+    font-family: var(--sd-mono);
+    font-size: .78em;
+}
+
+.sd-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.sd-legend i {
+    width: 9px;
+    height: 9px;
+    display: inline-block;
+    border: 1px solid var(--sd-border);
+}
+
+.sd-legend-pk {
+    border-color: var(--sd-warn) !important;
+}
+
+.sd-legend-fk {
+    border-color: var(--sd-link) !important;
+}
+
+.sd-statusbar-end {
+    margin-left: auto;
+}
+
+.sd-empty-state {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 24px;
+    max-width: 520px;
+}
+
+.sd-empty-state h3 {
+    font-size: 1em;
+}
+
+.sd-empty-state p {
+    margin: 0;
+    color: var(--sd-dim);
+    overflow-wrap: anywhere;
+}
+
+/* Narrow editor groups keep the inspector available below the canvas. */
+
+@media (max-width: 760px) {
+    .sd-main {
+        flex-direction: column;
+    }
+
+    .sd-viewport {
+        flex: 1 1 240px;
+    }
+
+    .sd-inspector {
+        flex: 1 1 auto;
+        width: auto;
+        max-width: none;
+        min-width: 0;
+        max-height: 45%;
+        border-left: 0;
+        border-top: 1px solid var(--sd-border);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sd-node,
+    .sd-edge-line {
+        transition: none;
+    }
+}

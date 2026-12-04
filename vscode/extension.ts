@@ -54,18 +54,22 @@ export const activate = (context: vscode.ExtensionContext) => {
             .then(undefined, (err: Error) => { snapshots.forget(uri.toString()); void vscode.window.showErrorMessage(`Could not open the snapshot: ${err.message}`) })
     }
 
-    type PanelKind = "history" | "schema"
+    type PanelKind = "history" | "schema" | "diagram"
     type Session = {
         key: string
         config: MySqlConnectionConfig
         client: MySqlClient
         tunnel?: Tunnel
-        /** One panel per route, so History and a structure page are separate editor tabs. */
+        /** One panel per route, so History, a structure page and the diagram are separate editor tabs. */
         panels: Partial<Record<PanelKind, vscode.WebviewPanel>>
         listeners: Partial<Record<PanelKind, vscode.Disposable>>
         opening: Partial<Record<PanelKind, Promise<void>>>
         /** The object the schema panel shows; the history panel has no target. */
         targetTable?: string
+        /** A view keeps its structure page, but it is not part of the table diagram. */
+        targetIsTable?: boolean
+        /** The table the diagram focuses on; undefined shows the whole schema. */
+        diagramFocus?: string
         generation: number
         catalog: Catalog
     }
@@ -107,8 +111,21 @@ export const activate = (context: vscode.ExtensionContext) => {
 
     const panelTitle = (session: Session, kind: PanelKind) => {
         const label = `${connectionLabel(session.config)} · ${session.config.database}`
-        return kind === "history" ? `Query History · ${label}` : `${session.targetTable ?? "Schema"} · Schema · ${label}`
+        if (kind === "history") { return `Query History · ${label}` }
+        if (kind === "diagram") { return `Schema Diagram · ${label}` }
+        return `${session.targetTable ?? "Schema"} · Schema · ${label}`
     }
+
+    /** The route announcement the Webview uses to build its own panel state. */
+    const panelSession = (session: Session, kind: PanelKind) => ({
+        database: session.config.database,
+        tab: kind,
+        connectionLabel: connectionLabel(session.config),
+        ...(kind === "schema" && session.targetTable !== undefined
+            ? { tableName: session.targetTable, canDiagram: session.targetIsTable === true }
+            : {}),
+        ...(kind === "diagram" && session.diagramFocus !== undefined ? { focusTable: session.diagramFocus } : {}),
+    })
 
     /**
      * Creates the panel of one route. The panel is registered before its HTML is read, so a second
@@ -126,8 +143,12 @@ export const activate = (context: vscode.ExtensionContext) => {
             if (!panel.visible) { return }
             if (kind === "schema") {
                 if (session.targetTable !== undefined) {
-                    void panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: kind, tableName: session.targetTable })
+                    void panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: kind, tableName: session.targetTable, canDiagram: session.targetIsTable === true })
                 }
+                return
+            }
+            if (kind === "diagram") {
+                void panel.webview.postMessage({ type: "sqlite3-editor-diagram-refresh" })
                 return
             }
             // A hidden Webview can miss a history update while SQL runs in another editor.
@@ -183,12 +204,52 @@ export const activate = (context: vscode.ExtensionContext) => {
                     break
                 } case "/viewerReady": {
                     void panel.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: kind,
-                        ...(kind === "schema" && session.targetTable !== undefined ? { tableName: session.targetTable } : {}) })
+                        ...(kind === "schema" && session.targetTable !== undefined ? { tableName: session.targetTable, canDiagram: session.targetIsTable === true } : {}),
+                        ...(kind === "diagram" && session.diagramFocus !== undefined ? { focusTable: session.diagramFocus } : {}) })
                     res.send(packr.pack(null))
                     break
                 } case "/session": {
-                    res.send(packr.pack({ database: session.config.database, tab: kind, connectionLabel: connectionLabel(session.config),
-                        ...(kind === "schema" && session.targetTable !== undefined ? { tableName: session.targetTable } : {}) }))
+                    res.send(packr.pack(panelSession(session, kind)))
+                    break
+                } case "/diagram": case "/refreshDiagram": {
+                    if (kind !== "diagram" || sessions.get(session.key) !== session) { res.status(400).send("Invalid diagram request"); break }
+                    if (url === "/refreshDiagram") { refreshCatalog(session) }
+                    const catalog = session.catalog
+                    const isCurrent = () => sessions.get(session.key) === session && session.panels.diagram === panel && session.catalog === catalog
+                    void catalog.diagram().then(diagram => {
+                        if (isCurrent()) { res.send(packr.pack(diagram)) }
+                        else { res.status(400).send("The database changed. Retry the request.") }
+                    }, () => res.status(400).send("Check the connection and metadata permissions, then retry."))
+                    break
+                } case "/openDiagram": {
+                    // Show in Diagram is only offered by a table's structure page, never by a view.
+                    if (kind !== "schema" || sessions.get(session.key) !== session || session.targetIsTable !== true) { res.status(400).send("Invalid diagram request"); break }
+                    const request = unpackr.unpack(body) as { table?: unknown } | null
+                    const table = request?.table
+                    if (typeof table !== "string" || table !== session.targetTable) { res.status(400).send("Invalid table"); break }
+                    const catalog = session.catalog
+                    catalog.tables().then(tables => {
+                        if (sessions.get(session.key) !== session || session.catalog !== catalog || session.panels.schema !== panel || session.targetTable !== table) { res.status(400).send("Target changed"); return }
+                        const target = tables.find(item => item.name === table)
+                        if (target === undefined || target.type !== "table") { res.status(400).send("Views are not shown in the Schema Diagram"); return }
+                        return openPanel(session, "diagram", table)
+                            .then(() => res.send(packr.pack(null)), (err: Error) => res.status(400).send(err.message))
+                    }, (err: Error) => res.status(400).send(err.message))
+                    break
+                } case "/openSchema": {
+                    if (kind !== "diagram" || sessions.get(session.key) !== session) { res.status(400).send("Invalid schema request"); break }
+                    const request = unpackr.unpack(body) as { table?: unknown } | null
+                    const table = request?.table
+                    if (typeof table !== "string") { res.status(400).send("Invalid table"); break }
+                    const catalog = session.catalog
+                    catalog.tables().then(tables => {
+                        if (sessions.get(session.key) !== session || session.catalog !== catalog || session.panels.diagram !== panel) { res.status(400).send("Session changed"); return }
+                        const target = tables.find(item => item.name === table)
+                        if (target?.type !== "table") { res.status(400).send("Unknown table"); return }
+                        // Open Schema reuses the session's one structure tab, like an Explorer click.
+                        return openPanel(session, "schema", table, target.type === "table")
+                            .then(() => res.send(packr.pack(null)), (err: Error) => res.status(400).send(err.message))
+                    }, (err: Error) => res.status(400).send(err.message))
                     break
                 } case "/readQueryHistory": {
                     void historyWrites.then(() => res.send(packr.pack(readHistory(session))))
@@ -229,18 +290,21 @@ export const activate = (context: vscode.ExtensionContext) => {
     }
 
     /**
-     * Opens or reveals one route of a session. History and a structure page own separate panels, so
-     * opening History keeps the Schema tab and its state, and reopening History reveals that tab.
+     * Opens or reveals one route of a session. History, a structure page and the diagram own separate
+     * panels, so opening one keeps the state of the others, and reopening a route reveals that tab.
      */
-    const openPanel = async (session: Session, kind: PanelKind, tableName?: string) => {
-        if (kind === "schema") { session.targetTable = tableName }
+    const openPanel = async (session: Session, kind: PanelKind, tableName?: string, isTable?: boolean) => {
+        if (kind === "schema") { session.targetTable = tableName; session.targetIsTable = isTable }
+        if (kind === "diagram") { session.diagramFocus = tableName }
         const existing = session.panels[kind]
         if (existing !== undefined) {
             existing.title = panelTitle(session, kind)
             existing.reveal()
-            // The route is fixed by the panel. Only a structure page changes its target.
+            // The route is fixed by the panel. A structure page and the diagram change their target.
             if (kind === "schema" && session.targetTable !== undefined) {
-                void existing.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: kind, tableName: session.targetTable })
+                void existing.webview.postMessage({ type: "sqlite3-editor-viewer-tab", tab: kind, tableName: session.targetTable, canDiagram: session.targetIsTable === true })
+            } else if (kind === "diagram") {
+                void existing.webview.postMessage({ type: "sqlite3-editor-diagram", ...(session.diagramFocus === undefined ? {} : { focusTable: session.diagramFocus }) })
             }
             await session.opening[kind]
             return
@@ -261,6 +325,7 @@ export const activate = (context: vscode.ExtensionContext) => {
         // Closing a panel only closes a view; ending the session closes every view it owns.
         session.panels.history?.dispose()
         session.panels.schema?.dispose()
+        session.panels.diagram?.dispose()
         await session.client.close()
         await session.tunnel?.close()
     }
@@ -268,6 +333,15 @@ export const activate = (context: vscode.ExtensionContext) => {
     const pending = new Map<string, Promise<Session>>()
     let generation = 0
     const makeCatalog = (client: MySqlClient) => new Catalog((sql, params) => client.query(sql, params))
+    /**
+     * A refresh abandons the old generation: its table list, structures and diagram become stale.
+     * Explorer reads check the catalog they started with, and the diagram reloads its metadata.
+     */
+    const refreshCatalog = (session: Session) => {
+        session.catalog = makeCatalog(session.client)
+        session.generation = ++generation
+        publishExplorer()
+    }
     const startSession = async (config: MySqlConnectionConfig): Promise<Session> => {
         const key = sessionKey(config)
         const tunnel = config.ssh && await openTunnel(config.ssh, { host: config.host, port: config.port ?? 3306 })
@@ -305,12 +379,24 @@ export const activate = (context: vscode.ExtensionContext) => {
         },
         refresh: key => {
             const session = sessions.get(key)
-            if (session) { session.catalog = makeCatalog(session.client); session.generation = ++generation; publishExplorer() }
+            if (session) {
+                // Explorer Refresh makes the diagram read the new catalog, even while it is hidden.
+                refreshCatalog(session)
+                void session.panels.diagram?.webview.postMessage({ type: "sqlite3-editor-diagram-refresh" })
+            }
         },
         disconnect: endSession,
-        open: async (key, table) => { const session = sessions.get(key); if (session) { await openPanel(session, "schema", table) } },
+        open: async (key, table) => {
+            const session = sessions.get(key)
+            if (session === undefined) { return }
+            // The structure page itself never depends on this lookup; only Show in Diagram does.
+            let isTable = false
+            try { isTable = (await session.catalog.tables()).find(item => item.name === table)?.type === "table" } catch { /* Keep the page readable */ }
+            await openPanel(session, "schema", table, isTable)
+        },
         openHistory: async key => { const session = sessions.get(key); if (session !== undefined) { await openPanel(session, "history") } },
         openSqlEditor: async key => { if (sessions.has(key)) { await queryEditor.open(key) } },
+        openDiagram: async (key, table) => { const session = sessions.get(key); if (session !== undefined) { await openPanel(session, "diagram", table) } },
     })
 
     const connect = async () => {

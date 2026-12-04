@@ -1,6 +1,6 @@
 import vscode from "vscode"
-import { getTableList, getColumns, getIndexes } from "../shared/mysql-metadata"
-import type { MetadataQuery, TableListItem } from "../shared/mysql-metadata"
+import { getTableList, getColumns, getIndexes, getSchemaDiagram } from "../shared/mysql-metadata"
+import type { MetadataQuery, SchemaDiagram, TableListItem } from "../shared/mysql-metadata"
 import type { ExplorerConnection, ExplorerConnections, ExplorerRequest, Structure } from "../shared/explorer"
 import { withCsp } from "./csp"
 
@@ -8,9 +8,13 @@ import { withCsp } from "./csp"
 export class Catalog {
     private list?: Promise<TableListItem[]>
     private details = new Map<string, Promise<Structure>>()
+    private diagramRequest?: Promise<SchemaDiagram>
     constructor(private query: MetadataQuery) {}
     tables() {
         return this.list ??= getTableList(this.query).catch(err => { this.list = undefined; throw err })
+    }
+    diagram() {
+        return this.diagramRequest ??= getSchemaDiagram(this.query).catch(err => { this.diagramRequest = undefined; throw err })
     }
     async check(name: string) {
         if (!(await this.tables()).some(table => table.name === name)) { throw new Error("Unknown table") }
@@ -36,6 +40,7 @@ type Deps = {
     open(key: string, table: string): Promise<void>
     openSqlEditor(key: string): Promise<void>
     openHistory(key: string): Promise<void>
+    openDiagram(key: string, table?: string): Promise<void>
 }
 
 export const registerExplorer = (context: vscode.ExtensionContext, deps: Deps) => {
@@ -78,11 +83,26 @@ export const registerExplorer = (context: vscode.ExtensionContext, deps: Deps) =
                     if (!entry || entry.generation !== request.generation) { reply(undefined, "Connection changed. Try again."); return }
                     const key = entry.key
                     if (request.action === "connect") { await deps.connect(key); reply(); return }
-                    if (request.action === "openSqlEditor" || request.action === "openHistory") {
+                    if (request.action === "openSqlEditor" || request.action === "openHistory" || request.action === "openDiagram") {
                         if (!entry.connected || !deps.catalog(key)) { reply(undefined, "Connection is closed."); return }
                         // A slow table lookup must not take focus after the user chooses an editor.
                         navigation++
-                        if (request.action === "openSqlEditor") { await deps.openSqlEditor(key) } else { await deps.openHistory(key) }
+                        if (request.action === "openSqlEditor") { await deps.openSqlEditor(key) }
+                        else if (request.action === "openHistory") { await deps.openHistory(key) }
+                        else {
+                            const table = request.table
+                            if (table !== undefined) {
+                                if (typeof table !== "string") { throw new Error("Invalid table") }
+                                const catalog = deps.catalog(key)!
+                                const turn = navigation
+                                const target = (await catalog.tables()).find(item => item.name === table)
+                                if (target === undefined) { throw new Error("Unknown table") }
+                                // The diagram draws base tables; a view has no node to focus.
+                                if (target.type !== "table") { throw new Error("Views are not shown in the Schema Diagram") }
+                                if (current !== view || deps.catalog(key) !== catalog || navigation !== turn) { reply(); return }
+                            }
+                            await deps.openDiagram(key, table)
+                        }
                         reply();
                         return
                     }

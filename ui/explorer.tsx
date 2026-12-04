@@ -9,7 +9,7 @@ type Selection = [string, "table", string]
 type Local = { filter: string, active?: string, selected?: Selection }
 type Notice = { message: string, key?: string }
 type SessionAction = "connect" | "disconnect" | "refresh"
-type PanelAction = "openSqlEditor" | "openHistory"
+type PanelAction = "openSqlEditor" | "openHistory" | "openDiagram"
 type List = { status: "idle" } | { status: "loading", key: string, generation: number } | { status: "ready", key: string, generation: number, items: TableListItem[] } | { status: "error", key: string, generation: number, error: string }
 
 const isSelection = (value: unknown): value is Selection =>
@@ -205,6 +205,10 @@ function App() {
                 <button type="button" class="secondary" disabled={!active.connected} onClick={() => void openPanel("openHistory", active)}>
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 7a6 6 0 1 1 1.5 5M2 3v4h4m2-2v3l2 1.5"/></svg>
                     Query History
+                </button>
+                <button type="button" class="secondary" disabled={!active.connected} onClick={() => void openPanel("openDiagram", active)}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 2h4v3H2zM10 2h4v3h-4zM6 11h4v3H6zM4 5v2.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V5"/></svg>
+                    Schema Diagram
                 </button>
             </div>
             <input type="search" aria-label="Filter tables" placeholder="Filter tables…" value={local.filter} onInput={event => { const filter = event.currentTarget.value; setLocal(l => ({ ...l, filter })) }}/>

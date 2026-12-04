@@ -1,6 +1,7 @@
 /**
- * Host-side panel ownership: connect selects the Explorer without opening a page, History and a
- * structure page own separate editor tabs, and the webview bridge still serves history and schema.
+ * Host-side panel ownership: connect selects the Explorer without opening a page, History, a
+ * structure page and the schema diagram own separate editor tabs, and the webview bridge still
+ * serves history, schema and diagram metadata.
  *
  * The extension bundle is built with esbuild (the same way `build-extension.cjs` does) and the
  * `vscode` and `mysql2/promise` modules are replaced with small fakes, so no VS Code or database is
@@ -121,10 +122,19 @@ const connections = []
 const created = []
 const createConnection = async options => {
     created.push(options)
+    const tables = [
+        { name: 'users', type: 'BASE TABLE' },
+        { name: 'orders', type: 'BASE TABLE' },
+        { name: 'user_view', type: 'VIEW' },
+    ]
     const rows = sql => {
-        if (sql.includes('information_schema.TABLES')) { return [{ name: 'users', type: 'BASE TABLE' }, { name: 'orders', type: 'BASE TABLE' }] }
-        if (sql.includes('information_schema.COLUMNS')) { return [{ name: 'id', type: 'int', nullable: 'NO', dflt_value: null, column_key: 'PRI', extra: '' }] }
+        // The diagram column read joins TABLES, so test COLUMNS before the table-list branch.
+        if (sql.includes('information_schema.COLUMNS')) { return [{ table_name: 'users', name: 'id', type: 'int', nullable: 'NO', dflt_value: null, column_key: 'PRI', extra: '' }] }
         if (sql.includes('information_schema.STATISTICS')) { return [] }
+        if (sql.includes('information_schema.TABLES')) {
+            return sql.includes("TABLE_TYPE = 'BASE TABLE'") ? tables.filter(table => table.type === 'BASE TABLE') : tables
+        }
+        if (sql.includes('information_schema.KEY_COLUMN_USAGE')) { return [] }
         return []
     }
     return {
@@ -217,7 +227,7 @@ async function run() {
     const entry = connected.items.find(item => item.key === 'local/app')
     assert.equal(entry.connected, true)
     assert.equal(connected.selectKey, 'local/app', 'connect must select the connected session')
-    const generation = entry.generation
+    let generation = entry.generation
 
     // The sidebar's SQL Editor opens a text document, not another webview panel.
     await explorerRequest({ id: 22, action: 'openSqlEditor', key: 'local/app', generation })
@@ -244,7 +254,7 @@ async function run() {
     assert.equal((await panelRequest(schema, 12, '/session')).data.tableName, 'users')
     assert.equal((await panelRequest(schema, 13, '/session')).data.tab, 'schema')
     await panelRequest(schema, 14, '/viewerReady')
-    assert.deepEqual(panelMessages(schema, 'sqlite3-editor-viewer-tab').at(-1), { type: 'sqlite3-editor-viewer-tab', tab: 'schema', tableName: 'users' })
+    assert.deepEqual(panelMessages(schema, 'sqlite3-editor-viewer-tab').at(-1), { type: 'sqlite3-editor-viewer-tab', tab: 'schema', tableName: 'users', canDiagram: true })
 
     // 4. Reopening History reveals the same tab; the Schema tab is preserved.
     const schemaReveals = schema.reveals
@@ -260,9 +270,70 @@ async function run() {
     assert.equal(livePanels().length, 2)
     assert.match(schema.title, /^orders · Schema · /)
     assert.equal((await panelRequest(schema, 15, '/session')).data.tableName, 'orders')
-    assert.deepEqual(panelMessages(schema, 'sqlite3-editor-viewer-tab').at(-1), { type: 'sqlite3-editor-viewer-tab', tab: 'schema', tableName: 'orders' })
+    assert.deepEqual(panelMessages(schema, 'sqlite3-editor-viewer-tab').at(-1), { type: 'sqlite3-editor-viewer-tab', tab: 'schema', tableName: 'orders', canDiagram: true })
 
-    // 6. The removed Custom query cannot record history from a webview; the host still can.
+    // 6. The Schema Diagram is its own route per session. It starts on the overview and reuses its tab.
+    await explorerRequest({ id: 30, action: 'openDiagram', key: 'local/app', generation })
+    assert.equal(lastExplorerReply(30).error, undefined)
+    assert.equal(livePanels().length, 3)
+    const diagram = livePanels('Schema Diagram')[0]
+    assert.match(diagram.title, /^Schema Diagram · /)
+    assert.deepEqual((await panelRequest(diagram, 31, '/session')).data,
+        { database: 'app', tab: 'diagram', connectionLabel: 'Local demo' })
+    await panelRequest(diagram, 32, '/viewerReady')
+    assert.deepEqual(panelMessages(diagram, 'sqlite3-editor-viewer-tab').at(-1),
+        { type: 'sqlite3-editor-viewer-tab', tab: 'diagram' })
+    assert.deepEqual((await panelRequest(diagram, 33, '/diagram')).data, {
+        tables: [
+            { name: 'users', columns: [{ name: 'id', type: 'int', nullable: false, default: null, primaryKey: true, autoIncrement: false }] },
+            { name: 'orders', columns: [] },
+        ],
+        foreignKeys: [],
+    })
+
+    // 7. Opening the diagram again reveals the same tab; a table target focuses it.
+    const diagramReveals = diagram.reveals
+    await explorerRequest({ id: 34, action: 'openDiagram', key: 'local/app', generation })
+    assert.equal(livePanels().length, 3)
+    assert.equal(diagram.reveals, diagramReveals + 1)
+    assert.equal(livePanels('Schema Diagram')[0], diagram)
+    await explorerRequest({ id: 35, action: 'openDiagram', key: 'local/app', generation, table: 'users' })
+    assert.deepEqual(panelMessages(diagram, 'sqlite3-editor-diagram').at(-1),
+        { type: 'sqlite3-editor-diagram', focusTable: 'users' })
+
+    // 8. Show in Diagram from a structure page reveals the same tab; a view cannot offer it.
+    await explorerRequest({ id: 36, action: 'open', key: 'local/app', generation, table: 'users' })
+    assert.equal(livePanels('Schema')[0], schema)
+    assert.equal((await panelRequest(schema, 37, '/session')).data.canDiagram, true)
+    assert.equal((await panelRequest(schema, 38, '/openDiagram', { table: 'users' })).error, undefined)
+    assert.equal(diagram.reveals, diagramReveals + 3)
+    await explorerRequest({ id: 39, action: 'open', key: 'local/app', generation, table: 'user_view' })
+    assert.match(schema.title, /^user_view · Schema · /)
+    assert.equal((await panelRequest(schema, 40, '/session')).data.canDiagram, false)
+    assert.match((await panelRequest(schema, 41, '/openDiagram', { table: 'user_view' })).error, /Invalid diagram request/)
+
+    // 9. Open Schema from the diagram reuses the session's one structure tab.
+    assert.match((await panelRequest(history, 46, '/diagram')).error, /Invalid diagram request/)
+    assert.match((await panelRequest(diagram, 47, '/openSchema', { table: 'no_such_table' })).error, /Unknown table/)
+    assert.equal((await panelRequest(diagram, 42, '/openSchema', { table: 'orders' })).error, undefined)
+    assert.match(schema.title, /^orders · Schema · /)
+    assert.equal(livePanels('Schema')[0], schema)
+
+    // 10. A graph refresh is a new catalog generation; Explorer Refresh also reloads the open diagram.
+    const beforeGraphRefresh = explorerPosts.filter(message => message.type === 'connections').at(-1).items[0].generation
+    assert.deepEqual((await panelRequest(diagram, 43, '/refreshDiagram')).data.tables.map(table => table.name), ['users', 'orders'])
+    generation = explorerPosts.filter(message => message.type === 'connections').at(-1).items[0].generation
+    assert.ok(generation > beforeGraphRefresh)
+    await explorerRequest({ id: 44, action: 'refresh', key: 'local/app', generation })
+    generation = explorerPosts.filter(message => message.type === 'connections').at(-1).items[0].generation
+    assert.ok(generation > beforeGraphRefresh)
+    assert.deepEqual(panelMessages(diagram, 'sqlite3-editor-diagram-refresh').at(-1), { type: 'sqlite3-editor-diagram-refresh' })
+
+    // 11. The Explorer button opens the overview, even after a focused launch.
+    await explorerRequest({ id: 45, action: 'openDiagram', key: 'local/app', generation })
+    assert.deepEqual(panelMessages(diagram, 'sqlite3-editor-diagram').at(-1), { type: 'sqlite3-editor-diagram' })
+
+    // 12. The removed Custom query cannot record history from a webview; the host still can.
     const record = await panelRequest(history, 16, '/mutateQueryHistory', {
         action: 'record',
         entry: { sql: 'SELECT 1', database: 'app', executedAt: 1, durationMs: 1, rows: 1, truncated: false },
@@ -297,17 +368,17 @@ async function run() {
     release()
     await Promise.all([opened, duplicate])
     assert.equal(livePanels('Query History').length, 1)
-    assert.equal(livePanels().length, 2)
+    assert.equal(livePanels().length, 3)
     const reopenedHistory = livePanels('Query History')[0]
 
-    // 9. Disconnect closes both views and the session, not just one route.
+    // 13. Disconnect closes every view and the session, not just one route.
     await explorerRequest({ id: 8, action: 'disconnect', key: 'local/app', generation })
     assert.equal(livePanels().length, 0)
-    assert.ok(reopenedHistory.disposed && schema.disposed)
+    assert.ok(reopenedHistory.disposed && schema.disposed && diagram.disposed)
     const disconnected = explorerPosts.filter(message => message.type === 'connections').at(-1)
     assert.equal(disconnected.items.find(item => item.key === 'local/app').connected, false)
 
-    // 10. A panel disposed while its HTML is being read does not come back.
+    // 14. A panel disposed while its HTML is being read does not come back.
     quickPick = { label: 'Local demo', config: connections[0] }
     await commands.get('sqlite3-editor.connectMySql')()
     const generation2 = explorerPosts.filter(message => message.type === 'connections').at(-1).items[0].generation

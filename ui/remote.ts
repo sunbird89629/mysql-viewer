@@ -1,5 +1,6 @@
 import { useTableStore } from "./table"
 import { packr, unpackr } from "../shared/msgpack"
+import type { SchemaDiagram } from "../shared/mysql-metadata"
 
 export type MySqlValue = string | number | bigint | Uint8Array | null
 
@@ -20,9 +21,28 @@ export type Message = { data: { /* preact debugger also uses message events */ t
 
 const vscode = window.acquireVsCodeApi?.()
 export const isVSCode = vscode !== undefined
+/** The route and database the extension opened this Webview for. */
+export type SessionInfo = {
+    database: string
+    tab?: "history" | "schema" | "diagram"
+    tableName?: string
+    /** The table a diagram starts on; absent means the whole schema. */
+    focusTable?: string
+    /** False for a view, which has a structure page but no diagram node. */
+    canDiagram?: boolean
+    connectionLabel?: string
+}
 /** The database this session is connected to; recorded with every history entry. */
-export const session = () => post("/session", {}) as Promise<{ database: string, tab?: "history" | "schema", tableName?: string, connectionLabel?: string } | undefined>
+export const session = () => post("/session", {}) as Promise<SessionInfo | undefined>
 export const openNativeQuery = (tableName: string | undefined, prefill?: string) => post("/openNativeQuery", { tableName, prefill })
+/** Reads the read-only schema graph of this session's current catalog generation. */
+export const diagram = () => post("/diagram", {}, { withoutLogging: true }) as Promise<SchemaDiagram | undefined>
+/** Rebuilds the catalog generation and reads its diagram, like Explorer Refresh. */
+export const refreshDiagram = () => post("/refreshDiagram", {}, { withoutLogging: true }) as Promise<SchemaDiagram | undefined>
+/** Reuses the session's structure tab for a table selected in the diagram. */
+export const openSchema = (table: string) => post("/openSchema", { table }, { withoutLogging: true })
+/** Reveals the session's diagram focused on the table whose structure page is open. */
+export const showInDiagram = (table: string) => post("/openDiagram", { table }, { withoutLogging: true })
 /** Opens a read-only snapshot of one row in the VS Code editor. */
 export const openRowInEditor = (content: string, table: string | undefined, row: string) => post("/openRowInEditor", { content, column: "record", table, row })
 /** Opens a read-only snapshot of one cell value in the VS Code editor. */
