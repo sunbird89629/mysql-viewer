@@ -1,7 +1,7 @@
 {
   "name": "mysql-viewer",
   "displayName": "MySQL Viewer",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "Browse MySQL databases read-only, like a spreadsheet.",
   "main": "extension.js",
   "publisher": "sunbird",

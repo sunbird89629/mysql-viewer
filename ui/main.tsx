@@ -4,7 +4,7 @@ import { useEffect, useState } from "preact/hooks"
 import * as remote from "./remote"
 import { HistoryView } from "./history_view"
 import { ExplorerSchema } from "./schema_view"
-import { SchemaDiagramView } from "./schema_diagram"
+import { SchemaDiagramView, type SchemaTablePositions } from "./schema_diagram"
 import { useHistoryStore } from "./query-history"
 import type { SchemaDiagram } from "../shared/mysql-metadata"
 
@@ -41,6 +41,7 @@ type DiagramRequest = { seq: number, refresh: boolean }
 
 const DiagramPanel = ({ initialFocus }: { initialFocus?: string }) => {
     const [navigation, setNavigation] = useState({ table: initialFocus, revision: 0 })
+    const [positions, setPositions] = useState<SchemaTablePositions>(() => new Map())
     const [data, setData] = useState<SchemaDiagram>()
     const [error, setError] = useState("")
     const [request, setRequest] = useState<DiagramRequest>({ seq: 0, refresh: false })
@@ -70,6 +71,20 @@ const DiagramPanel = ({ initialFocus }: { initialFocus?: string }) => {
         read().then(diagram => {
             if (!live) { return }
             if (diagram === undefined) { throw new Error("The schema diagram is unavailable.") }
+            const tables = new Set(diagram.tables.map(table => table.name))
+            setPositions(previous => {
+                const next = new Map(previous)
+                for (const [focus, positions] of previous) {
+                    if (focus !== undefined && !tables.has(focus)) {
+                        next.delete(focus)
+                        continue
+                    }
+                    const kept = [...positions].filter(([table]) => tables.has(table))
+                    if (kept.length === 0) { next.delete(focus) }
+                    else if (kept.length < positions.size) { next.set(focus, new Map(kept)) }
+                }
+                return next
+            })
             setData(diagram)
         }).catch((err: unknown) => {
             if (live) { setError(messageOf(err)) }
@@ -96,7 +111,7 @@ const DiagramPanel = ({ initialFocus }: { initialFocus?: string }) => {
     }
     return <>
         {notice !== "" && <div role="alert">{notice}</div>}
-        <SchemaDiagramView key={navigation.revision} data={data} focusTable={navigation.table} onOpenSchema={openSchema} onRefresh={refresh} />
+        <SchemaDiagramView key={navigation.revision} data={data} focusTable={navigation.table} positions={positions} onPositionsChange={setPositions} onOpenSchema={openSchema} onRefresh={refresh} />
     </>
 }
 

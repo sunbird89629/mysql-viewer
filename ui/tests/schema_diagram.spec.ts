@@ -359,3 +359,248 @@ test('a declared key is selectable with the pointer', async ({ page }) => {
     const paths = await parallel.evaluateAll(lines => lines.map(line => line.getAttribute('d')))
     expect(new Set(paths).size).toBe(2)
 })
+
+/**
+ * The table nodes are laid out in graph coordinates and the whole canvas is scaled by the current
+ * zoom, so a real pointer delta only equals the node delta after dividing by that scale.
+ */
+const zoomRatio = (page: Page) => page.evaluate(() => {
+    const canvas = document.querySelector<HTMLElement>('.sd-canvas')
+    if (canvas === null) { throw new Error('The diagram canvas is missing.') }
+    return canvas.getBoundingClientRect().width / canvas.offsetWidth
+})
+
+const graphPosition = (page: Page, name: string) => page.evaluate((name) => {
+    const canvas = document.querySelector<HTMLElement>('.sd-canvas')
+    const node = document.querySelector<HTMLElement>(`.sd-node[data-table="${name}"]`)
+    if (canvas === null || node === null) { throw new Error(`The diagram node ${name} is missing.`) }
+    const canvasRect = canvas.getBoundingClientRect()
+    const nodeRect = node.getBoundingClientRect()
+    const scale = canvasRect.width / canvas.offsetWidth
+    return { x: (nodeRect.left - canvasRect.left) / scale, y: (nodeRect.top - canvasRect.top) / scale }
+}, name)
+
+/** Waits for the fit/zoom frame the view schedules after mounting and refreshing. */
+const settleLayout = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+}))
+
+const expectPosition = async (page: Page, name: string, expected: { x: number, y: number }, tolerance = 2) => {
+    await expect.poll(async () => {
+        const position = await graphPosition(page, name)
+        return Math.hypot(position.x - expected.x, position.y - expected.y) <= tolerance
+    }).toBe(true)
+}
+
+/** Drags the existing `.sd-node-head` with real mouse events, as a user moves the title bar. */
+const dragNodeHeader = async (page: Page, name: string, dx: number, dy: number) => {
+    const header = page.locator(`.sd-node[data-table="${name}"] .sd-node-head`)
+    await expect(header).toBeVisible()
+    const box = await header.boundingBox()
+    if (box === null) { throw new Error(`The header of ${name} has no box.`) }
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 })
+    await page.mouse.move(x + dx, y + dy, { steps: 4 })
+    await page.mouse.up()
+}
+
+/** Leaves the overview below 90% so the graph delta differs from the pointer delta. */
+const zoomBelow = async (page: Page, limit: number) => {
+    const out = page.getByRole('button', { name: 'Zoom out' })
+    const zoom = page.locator('.sd-zoom')
+    for (let attempt = 0; attempt < 8 && await zoomRatio(page) >= limit; attempt++) {
+        const before = await zoom.textContent()
+        await out.click()
+        await expect(zoom).not.toHaveText(before!)
+        await settleLayout(page)
+    }
+    const value = await zoomRatio(page)
+    expect(value).toBeLessThan(limit)
+    return value
+}
+
+test('dragging a table header moves only that table and reroutes its declared keys', async ({ page }) => {
+    await openDiagram(page)
+    await settleLayout(page)
+    const zoom = await zoomBelow(page, 0.9)
+
+    // Selecting another table first makes the click suppression after the drag observable.
+    await tableNode(page, 'diagram_customer', 2, 1).click()
+    await expect(inspector(page)).toHaveAttribute('data-inspector-kind', 'table')
+    await expect(inspector(page).getByRole('heading', { name: 'diagram_customer' })).toBeVisible()
+
+    const edge = page.locator('.sd-edge[data-source="diagram_orders"][data-target="diagram_customer"] .sd-edge-line')
+    const customerBefore = await graphPosition(page, 'diagram_customer')
+    const ordersBefore = await graphPosition(page, 'diagram_orders')
+    const pathBefore = await edge.getAttribute('d')
+    expect(pathBefore).not.toBeNull()
+
+    const dx = 140, dy = 80
+    await dragNodeHeader(page, 'diagram_orders', dx, dy)
+
+    // The node moves by the pointer delta in graph coordinates, not by raw screen pixels.
+    await expect.poll(async () => (await graphPosition(page, 'diagram_orders')).x)
+        .toBeGreaterThan(ordersBefore.x + 10)
+    const ordersAfter = await graphPosition(page, 'diagram_orders')
+    expect(Math.abs((ordersAfter.x - ordersBefore.x) - dx / zoom)).toBeLessThanOrEqual(10)
+    expect(Math.abs((ordersAfter.y - ordersBefore.y) - dy / zoom)).toBeLessThanOrEqual(10)
+
+    // The connected key is recomputed and no other table is carried along.
+    await expect.poll(() => edge.getAttribute('d')).not.toBe(pathBefore)
+    await expectPosition(page, 'diagram_customer', customerBefore)
+
+    // Releasing the pointer does not select the dragged table; the prior selection stays.
+    await expect(tableNode(page, 'diagram_orders', 3, 3)).toHaveAttribute('aria-pressed', 'false')
+    await expect(tableNode(page, 'diagram_customer', 2, 1)).toHaveAttribute('aria-pressed', 'true')
+    await expect(inspector(page).getByRole('heading', { name: 'diagram_customer' })).toBeVisible()
+})
+
+test('a normal click selects a table and a double click still focuses it', async ({ page }) => {
+    await openDiagram(page)
+
+    await tableNode(page, 'diagram_orders', 3, 3).click()
+    await expect(tableNode(page, 'diagram_orders', 3, 3)).toHaveAttribute('aria-pressed', 'true')
+    await expect(inspector(page).getByRole('heading', { name: 'diagram_orders' })).toBeVisible()
+
+    await tableNode(page, 'diagram_customer', 2, 1).dblclick()
+    await expect(page.getByTestId('schema-diagram')).toHaveAttribute('data-mode', 'focus')
+    await expect(status(page)).toHaveText(/^Focused on diagram_customer · 2 of \d+ tables · 1 declared FK$/)
+    await expect(tableNode(page, 'diagram_customer', 2, 1)).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('manual table positions are kept per scope and survive refresh and route navigation', async ({ page }) => {
+    await openDiagram(page)
+    await settleLayout(page)
+
+    // Keep a different table selected so the drag's click suppression is not part of this test.
+    await tableNode(page, 'diagram_customer', 2, 1).click()
+    await expect(inspector(page).getByRole('heading', { name: 'diagram_customer' })).toBeVisible()
+    const overviewStart = await graphPosition(page, 'diagram_orders')
+    await dragNodeHeader(page, 'diagram_orders', 120, 70)
+    await expect.poll(async () => (await graphPosition(page, 'diagram_orders')).x)
+        .toBeGreaterThan(overviewStart.x + 5)
+    const overviewMoved = await graphPosition(page, 'diagram_orders')
+
+    // The focus view starts from its own automatic layout, so it does not inherit the overview move.
+    await page.getByRole('group', { name: 'Diagram scope' }).getByRole('button', { name: 'Focus' }).click()
+    await expect(page.getByTestId('schema-diagram')).toHaveAttribute('data-mode', 'focus')
+    await settleLayout(page)
+    const focusStart = await graphPosition(page, 'diagram_orders')
+    expect(Math.hypot(focusStart.x - overviewStart.x, focusStart.y - overviewStart.y)).toBeGreaterThan(5)
+
+    await dragNodeHeader(page, 'diagram_orders', 150, 90)
+    await expect.poll(async () => (await graphPosition(page, 'diagram_orders')).x)
+        .toBeGreaterThan(focusStart.x + 5)
+    const focusMoved = await graphPosition(page, 'diagram_orders')
+
+    // Make the catalog read observable, then check that the refresh keeps the manual position.
+    const view = page.getByTestId('schema-diagram')
+    const tablesBefore = await view.getAttribute('data-tables')
+    await exec(page, 'DROP TABLE `diagram_audit`')
+    await page.getByRole('button', { name: 'Refresh schema diagram' }).click()
+    await expect.poll(() => hostBodies(page, '/refreshDiagram')).toHaveLength(1)
+    await expect.poll(() => view.getAttribute('data-tables')).not.toBe(tablesBefore)
+    await settleLayout(page)
+    await expectPosition(page, 'diagram_orders', focusMoved)
+
+    // The host can navigate scopes directly; each scope returns to its own manual layout.
+    await page.evaluate(() => window.postMessage({ type: 'sqlite3-editor-diagram' }, '*'))
+    await expect(view).toHaveAttribute('data-mode', 'overview')
+    await expect(tableNode(page, 'diagram_audit', 2, 0)).toHaveCount(0)
+    await expectPosition(page, 'diagram_orders', overviewMoved)
+
+    await page.evaluate(() => window.postMessage({ type: 'sqlite3-editor-diagram', focusTable: 'diagram_customer' }, '*'))
+    await expect(status(page)).toHaveText(/^Focused on diagram_customer · 2 of \d+ tables · 1 declared FK$/)
+    await expectPosition(page, 'diagram_orders', focusMoved)
+
+    // Switching through the toolbar uses the same stored scope positions.
+    await page.getByRole('group', { name: 'Diagram scope' }).getByRole('button', { name: 'Overview' }).click()
+    await expectPosition(page, 'diagram_orders', overviewMoved)
+    // Keyboard activation bypasses the deliberate post-drag click suppression.
+    await tableNode(page, 'diagram_customer', 2, 1).press('Enter')
+    await page.getByRole('group', { name: 'Diagram scope' }).getByRole('button', { name: 'Focus' }).click()
+    await expectPosition(page, 'diagram_orders', focusMoved)
+})
+
+test('Reset layout restores the current scope and reopening starts from the automatic layout', async ({ page }) => {
+    await openDiagram(page)
+    await settleLayout(page)
+    const reset = page.getByRole('button', { name: /reset layout/i })
+
+    await tableNode(page, 'diagram_customer', 2, 1).click()
+    await expect(inspector(page).getByRole('heading', { name: 'diagram_customer' })).toBeVisible()
+    const overviewStart = await graphPosition(page, 'diagram_orders')
+    await dragNodeHeader(page, 'diagram_orders', 110, 60)
+    await expect.poll(async () => (await graphPosition(page, 'diagram_orders')).x)
+        .toBeGreaterThan(overviewStart.x + 5)
+    const overviewMoved = await graphPosition(page, 'diagram_orders')
+
+    await page.getByRole('group', { name: 'Diagram scope' }).getByRole('button', { name: 'Focus' }).click()
+    await settleLayout(page)
+    const focusStart = await graphPosition(page, 'diagram_orders')
+    await dragNodeHeader(page, 'diagram_orders', 130, 85)
+    await expect.poll(async () => (await graphPosition(page, 'diagram_orders')).x)
+        .toBeGreaterThan(focusStart.x + 5)
+
+    // Reset belongs to the current scope: the focus view returns to its own layout...
+    await reset.click()
+    await expectPosition(page, 'diagram_orders', focusStart)
+
+    // ...while the overview's manual position is untouched.
+    await page.getByRole('group', { name: 'Diagram scope' }).getByRole('button', { name: 'Overview' }).click()
+    await expectPosition(page, 'diagram_orders', overviewMoved)
+
+    await reset.click()
+    await expectPosition(page, 'diagram_orders', overviewStart)
+
+    // Positions are in-memory only, so reopening the diagram starts from the automatic layout.
+    await dragNodeHeader(page, 'diagram_orders', 100, 55)
+    await expect.poll(async () => (await graphPosition(page, 'diagram_orders')).x)
+        .toBeGreaterThan(overviewStart.x + 5)
+    await page.reload()
+    await expect(page.getByTestId('schema-diagram')).toBeVisible()
+    await settleLayout(page)
+    await expectPosition(page, 'diagram_orders', overviewStart)
+})
+
+test('dragging the background pans the canvas and leaves table positions alone', async ({ page }) => {
+    await openDiagram(page)
+    await settleLayout(page)
+    const viewport = page.locator('.sd-viewport')
+    const zoomIn = page.getByRole('button', { name: 'Zoom in' })
+    for (let attempt = 0; attempt < 6; attempt++) {
+        const scrollable = await viewport.evaluate((element) => element.scrollWidth > element.clientWidth)
+        if (scrollable) { break }
+        await zoomIn.click()
+        await settleLayout(page)
+    }
+    expect(await viewport.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+
+    const ordersBefore = await graphPosition(page, 'diagram_orders')
+    const scrollBefore = await viewport.evaluate((element) => `${element.scrollLeft},${element.scrollTop}`)
+    const point = await page.evaluate(() => {
+        const element = document.querySelector<HTMLElement>('.sd-viewport')
+        if (element === null) { throw new Error('The diagram viewport is missing.') }
+        const rect = element.getBoundingClientRect()
+        for (let y = rect.bottom - 40; y > rect.top + 30; y -= 20) {
+            for (let x = rect.right - 40; x > rect.left + 30; x -= 20) {
+                const target = document.elementFromPoint(x, y)
+                if (target !== null && element.contains(target) && target.closest('.sd-node, .sd-edge, button, input, a') === null) {
+                    return { x, y }
+                }
+            }
+        }
+        throw new Error('No empty background point was found.')
+    })
+
+    await page.mouse.move(point.x, point.y)
+    await page.mouse.down()
+    await page.mouse.move(point.x - 140, point.y - 40, { steps: 5 })
+    await page.mouse.up()
+
+    await expect.poll(async () => viewport.evaluate((element) => `${element.scrollLeft},${element.scrollTop}`))
+        .not.toBe(scrollBefore)
+    await expectPosition(page, 'diagram_orders', ordersBefore)
+})

@@ -313,6 +313,10 @@
     flex: none;
 }
 
+.sd-reset {
+    flex: none;
+}
+
 .sd-note {
     flex: none;
     margin: 0;
@@ -345,6 +349,11 @@
 }
 
 .sd-viewport.is-panning {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.sd-viewport.is-dragging-table {
     cursor: grabbing;
     user-select: none;
 }
@@ -416,6 +425,10 @@
     opacity: .42;
 }
 
+.sd-node.is-dragging {
+    z-index: 3;
+}
+
 .sd-node-head {
     display: flex;
     align-items: center;
@@ -426,6 +439,13 @@
     font-family: var(--sd-mono);
     font-size: .9em;
     font-weight: 600;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.sd-node.is-dragging .sd-node-head {
+    cursor: grabbing;
 }
 
 .sd-node.is-focus .sd-node-head {

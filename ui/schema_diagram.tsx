@@ -10,6 +10,9 @@ export type SchemaDiagramViewProps = {
     data: SchemaDiagram
     /** Undefined opens the overview; a table name opens that table and its one-hop neighbours. */
     focusTable?: string
+    /** Transient table positions retained by the containing diagram panel across route refreshes. */
+    positions: SchemaTablePositions
+    onPositionsChange: (update: (previous: SchemaTablePositions) => SchemaTablePositions) => void
     onOpenSchema: (table: string) => void
     onRefresh: () => void
 }
@@ -19,6 +22,10 @@ type EdgeRecord = { id: string, fk: SchemaDiagramForeignKey }
 type NodeLayout = { table: DiagramTable, x: number, y: number, width: number, height: number, detail: boolean, shown: DiagramColumn[], hidden: number, fkColumns: Set<string> }
 type EdgeLayout = { record: EdgeRecord, d: string, label: string, labelX: number, labelY: number, labelWidth: number }
 type Layout = { nodes: NodeLayout[], edges: EdgeLayout[], width: number, height: number, summary: boolean }
+type TablePosition = { x: number, y: number }
+type TablePositions = ReadonlyMap<string, TablePosition>
+/** Undefined is the overview. A table name is that table's focus view. */
+export type SchemaTablePositions = ReadonlyMap<string | undefined, TablePositions>
 
 const NODE_WIDTH = 220
 const HEADER_HEIGHT = 30
@@ -31,6 +38,9 @@ const DETAIL_COLUMNS = 18
 const DETAIL_TABLES = 18
 const ZOOM_MIN = 0.2
 const ZOOM_MAX = 1.6
+const POSITION_PADDING = 8
+const DRAG_THRESHOLD = 5
+const CLICK_SUPPRESS_MS = 320
 
 const compareNames = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 const clampZoom = (value: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value))
@@ -51,8 +61,7 @@ const columnY = (node: NodeLayout, column: string | undefined) => {
 }
 
 const edgePath = (source: NodeLayout, target: NodeLayout, mapping: ForeignKeyMapping | undefined, lane: number) => {
-    const scx = source.x + source.width / 2, scy = columnY(source, mapping?.source)
-    const tcx = target.x + target.width / 2, tcy = columnY(target, mapping?.target)
+    const scy = columnY(source, mapping?.source), tcy = columnY(target, mapping?.target)
     if (source.table.name === target.table.name) {
         const x = source.x + source.width
         const reach = 58 + lane * 20
@@ -60,11 +69,11 @@ const edgePath = (source: NodeLayout, target: NodeLayout, mapping: ForeignKeyMap
         const d = `M ${x} ${scy} C ${x + reach} ${scy + 12}, ${x + reach} ${end - 12}, ${x} ${end}`
         return { d, labelX: x + reach * 0.75, labelY: (scy + end) / 2, extraWidth: reach + 95 }
     }
-    const dx = tcx - scx, dy = tcy - scy
+    const dx = target.x - source.x, dy = tcy - scy
     let sx: number, sy: number, tx: number, ty: number, c1x: number, c1y: number, c2x: number, c2y: number
     const shift = lane === 0 ? 0 : Math.ceil(lane / 2) * (lane % 2 === 0 ? -24 : 24)
     let extraWidth = 0
-    if (dx !== 0) {
+    if (target.x >= source.x + source.width || source.x >= target.x + target.width) {
         const sign = dx < 0 ? -1 : 1
         sx = source.x + (sign > 0 ? source.width : 0); sy = scy
         tx = target.x + (sign > 0 ? 0 : target.width); ty = tcy
@@ -75,9 +84,9 @@ const edgePath = (source: NodeLayout, target: NodeLayout, mapping: ForeignKeyMap
         sx = source.x + source.width; sy = scy
         tx = target.x + target.width; ty = tcy
         const offset = Math.min(104, Math.max(48, Math.abs(dy) * 0.4)) + lane * 20
-        c1x = sx + offset; c1y = sy
-        c2x = tx + offset; c2y = ty
-        extraWidth = offset + 95
+        c1x = c2x = Math.max(sx, tx) + offset
+        c1y = sy; c2y = ty
+        extraWidth = c1x - sx + 95
     }
     return {
         d: `M ${sx} ${sy} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${tx} ${ty}`,
@@ -88,7 +97,7 @@ const edgePath = (source: NodeLayout, target: NodeLayout, mapping: ForeignKeyMap
 }
 
 /** Deterministic rank layout for readable small graphs, and a compact table grid for large schemas. */
-const buildLayout = (tables: readonly DiagramTable[], records: readonly EdgeRecord[], selectedTable: string | undefined, focus: string | undefined, summary: boolean): Layout => {
+const layoutTables = (tables: readonly DiagramTable[], records: readonly EdgeRecord[], selectedTable: string | undefined, focus: string | undefined, summary: boolean) => {
     const fkColumns = new Map<string, Set<string>>()
     for (const table of tables) { fkColumns.set(table.name, new Set()) }
     for (const { fk } of records) {
@@ -110,7 +119,6 @@ const buildLayout = (tables: readonly DiagramTable[], records: readonly EdgeReco
         nodes.set(table.name, { table, x: 0, y: 0, width: NODE_WIDTH, height, detail, shown, hidden, fkColumns: fkColumns.get(table.name) ?? new Set() })
     }
 
-    let maxX = 0, maxY = 0
     if (summary) {
         const columns = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(tables.length * 1.5))))
         const nextY = Array.from({ length: columns }, () => 24)
@@ -120,8 +128,6 @@ const buildLayout = (tables: readonly DiagramTable[], records: readonly EdgeReco
             node.x = 24 + column * (NODE_WIDTH + GRID_GAP)
             node.y = nextY[column]!
             nextY[column] = node.y + node.height + 16
-            maxX = Math.max(maxX, node.x + node.width)
-            maxY = Math.max(maxY, node.y + node.height)
         })
     } else {
         const names = tables.map((table) => table.name)
@@ -168,10 +174,21 @@ const buildLayout = (tables: readonly DiagramTable[], records: readonly EdgeReco
                 node.x = 24 + levelIndex * (NODE_WIDTH + LEVEL_GAP)
                 node.y = y
                 y += node.height + 16
-                maxX = Math.max(maxX, node.x + node.width)
-                maxY = Math.max(maxY, node.y + node.height)
             }
         })
+    }
+    return nodes
+}
+
+const buildLayout = (automatic: ReadonlyMap<string, NodeLayout>, records: readonly EdgeRecord[], summary: boolean, moved: TablePositions | undefined, drag: { table: string, position: TablePosition } | undefined): Layout => {
+    const nodes = new Map<string, NodeLayout>()
+    let maxX = 0, maxY = 0
+    for (const [name, original] of automatic) {
+        const position = drag?.table === name ? drag.position : moved?.get(name)
+        const node = position === undefined ? original : { ...original, ...position }
+        nodes.set(name, node)
+        maxX = Math.max(maxX, node.x + node.width)
+        maxY = Math.max(maxY, node.y + node.height)
     }
 
     const edges: EdgeLayout[] = []
@@ -209,7 +226,7 @@ const oneLineMapping = (fk: SchemaDiagramForeignKey) => fk.columns.length === 0
  * Read-only schema diagram. It renders only metadata: table and column names, field types, keys and
  * declared foreign-key mappings. Opening a schema and refreshing are delegated to the route wrapper.
  */
-export const SchemaDiagramView = ({ data, focusTable, onOpenSchema, onRefresh }: SchemaDiagramViewProps) => {
+export const SchemaDiagramView = ({ data, focusTable, positions, onPositionsChange, onOpenSchema, onRefresh }: SchemaDiagramViewProps) => {
     const tableMap = useMemo(() => new Map(data.tables.map((table) => [table.name, table])), [data.tables])
     const sortedTables = useMemo(() => [...data.tables].sort((a, b) => compareNames(a.name, b.name)), [data.tables])
     const routeFocus = focusTable !== undefined && tableMap.has(focusTable) ? focusTable : undefined
@@ -222,8 +239,19 @@ export const SchemaDiagramView = ({ data, focusTable, onOpenSchema, onRefresh }:
     const [searchOpen, setSearchOpen] = useState(false)
     const [zoom, setZoom] = useState(1)
     const [panning, setPanning] = useState(false)
+    const [tableDrag, setTableDrag] = useState<{ table: string, position: TablePosition }>()
     const viewportRef = useRef<HTMLDivElement>(null)
-    const dragRef = useRef<{ x: number, y: number, left: number, top: number } | null>(null)
+    const canvasRef = useRef<HTMLDivElement>(null)
+    const panRef = useRef<{ pointerId: number, x: number, y: number, left: number, top: number } | null>(null)
+    const nodeDragRef = useRef<{
+        pointerId: number
+        table: string
+        focus: string | undefined
+        start: TablePosition
+        anchor: TablePosition
+        position: TablePosition | undefined
+    } | null>(null)
+    const suppressClickUntilRef = useRef(0)
     const zoomRef = useRef(zoom)
     const pendingLocateRef = useRef<string | null>(null)
     zoomRef.current = zoom
@@ -248,6 +276,7 @@ export const SchemaDiagramView = ({ data, focusTable, onOpenSchema, onRefresh }:
 
     const focus = scope === "focus" && localFocus !== undefined && tableMap.has(localFocus) ? localFocus : undefined
     const effectiveScope: Scope = focus === undefined ? "overview" : "focus"
+    const scopedPositions = positions.get(focus)
 
     const validEdges = useMemo<EdgeRecord[]>(() => data.foreignKeys.map(fk => ({
         id: edgeId(fk), fk,
@@ -268,7 +297,8 @@ export const SchemaDiagramView = ({ data, focusTable, onOpenSchema, onRefresh }:
         ? validEdges
         : validEdges.filter(({ fk }) => fk.sourceTable === focus || fk.targetTable === focus), [focus, validEdges])
     const largeSummary = effectiveScope === "overview" && visibleTables.length > LARGE_SCHEMA
-    const layout = useMemo(() => buildLayout(visibleTables, visibleEdges, selectedTable, focus, largeSummary), [visibleTables, visibleEdges, selectedTable, focus, largeSummary])
+    const automatic = useMemo(() => layoutTables(visibleTables, visibleEdges, selectedTable, focus, largeSummary), [visibleTables, visibleEdges, selectedTable, focus, largeSummary])
+    const layout = useMemo(() => buildLayout(automatic, visibleEdges, largeSummary, scopedPositions, tableDrag), [automatic, visibleEdges, largeSummary, scopedPositions, tableDrag])
 
     const selectedTableInfo = selectedTable === undefined ? undefined : tableMap.get(selectedTable)
     const selectedEdgeRecord = selectedEdge === undefined ? undefined : validEdges.find(({ id }) => id === selectedEdge)
@@ -346,7 +376,7 @@ export const SchemaDiagramView = ({ data, focusTable, onOpenSchema, onRefresh }:
 
     useLayoutEffect(() => {
         const viewport = viewportRef.current
-        if (!viewport || data.tables.length === 0) { return }
+        if (!viewport || data.tables.length === 0 || nodeDragRef.current?.position !== undefined) { return }
         const frame = requestAnimationFrame(() => {
             const next = clampZoom(Math.min((viewport.clientWidth - 24) / layout.width, (viewport.clientHeight - 24) / layout.height))
             setZoom(next)
@@ -392,35 +422,102 @@ export const SchemaDiagramView = ({ data, focusTable, onOpenSchema, onRefresh }:
         setSelectedTable(name)
         setSelectedEdge(undefined)
     }
-    const startPan = (event: PointerEvent) => {
-        if (event.button !== 0) { return }
-        const target = event.target as Element | null
-        if (target?.closest(".sd-node, .sd-edge, button, input, a")) { return }
+
+    const resetLayout = () => {
+        onPositionsChange(previous => {
+            const next = new Map(previous)
+            next.delete(focus)
+            return next
+        })
+    }
+
+    const canvasPoint = (event: PointerEvent) => {
+        const rect = canvasRef.current!.getBoundingClientRect()
+        return { x: (event.clientX - rect.left) / zoomRef.current, y: (event.clientY - rect.top) / zoomRef.current }
+    }
+
+    const startPointer = (event: PointerEvent) => {
+        if (event.button !== 0 || nodeDragRef.current || panRef.current) { return }
+        suppressClickUntilRef.current = 0
+        const target = event.target as Element
+        const header = target.closest(".sd-node-head")
+        const table = header?.closest<HTMLElement>(".sd-node")?.dataset.table
+        const node = layout.nodes.find(({ table: item }) => item.name === table)
+        if (node !== undefined) {
+            const point = canvasPoint(event)
+            nodeDragRef.current = {
+                pointerId: event.pointerId,
+                table: node.table.name,
+                focus,
+                start: { x: event.clientX, y: event.clientY },
+                anchor: { x: point.x - node.x, y: point.y - node.y },
+                position: undefined,
+            }
+            return
+        }
+        if (target.closest(".sd-node, .sd-edge, button, input, a")) { return }
         const viewport = event.currentTarget as HTMLDivElement
-        dragRef.current = { x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop }
+        panRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop }
         viewport.setPointerCapture(event.pointerId)
         setPanning(true)
         event.preventDefault()
     }
-    const movePan = (event: PointerEvent) => {
-        const drag = dragRef.current
-        if (!drag) { return }
+
+    const movePointer = (event: PointerEvent) => {
         const viewport = event.currentTarget as HTMLDivElement
-        viewport.scrollLeft = Math.max(0, drag.left - (event.clientX - drag.x))
-        viewport.scrollTop = Math.max(0, drag.top - (event.clientY - drag.y))
+        const drag = nodeDragRef.current
+        if (drag?.pointerId === event.pointerId) {
+            if (drag.position === undefined) {
+                if (Math.hypot(event.clientX - drag.start.x, event.clientY - drag.start.y) < DRAG_THRESHOLD) { return }
+                viewport.setPointerCapture(event.pointerId)
+            }
+            event.preventDefault()
+            const point = canvasPoint(event)
+            const position = { x: Math.max(POSITION_PADDING, point.x - drag.anchor.x), y: Math.max(POSITION_PADDING, point.y - drag.anchor.y) }
+            drag.position = position
+            setTableDrag({ table: drag.table, position })
+            return
+        }
+        const pan = panRef.current
+        if (pan?.pointerId !== event.pointerId) { return }
+        viewport.scrollLeft = Math.max(0, pan.left - (event.clientX - pan.x))
+        viewport.scrollTop = Math.max(0, pan.top - (event.clientY - pan.y))
     }
-    const endPan = (event: PointerEvent) => {
-        if (!dragRef.current) { return }
-        dragRef.current = null
+
+    const endPointer = (event: PointerEvent) => {
+        const drag = nodeDragRef.current
+        if (drag?.pointerId === event.pointerId) {
+            nodeDragRef.current = null
+            const position = drag.position
+            if (position !== undefined) {
+                suppressClickUntilRef.current = performance.now() + CLICK_SUPPRESS_MS
+                setTableDrag(undefined)
+                if (event.type === "pointerup" && drag.focus === focus && tableMap.has(drag.table)) {
+                    onPositionsChange(previous => {
+                        const updated = new Map(previous.get(drag.focus))
+                        updated.set(drag.table, position)
+                        return new Map(previous).set(drag.focus, updated)
+                    })
+                }
+            }
+        } else if (panRef.current?.pointerId === event.pointerId) {
+            panRef.current = null
+            setPanning(false)
+        } else { return }
         const viewport = event.currentTarget as HTMLDivElement
         if (viewport.hasPointerCapture(event.pointerId)) { viewport.releasePointerCapture(event.pointerId) }
-        setPanning(false)
+    }
+
+    const leaveViewport = (event: PointerEvent) => {
+        const drag = nodeDragRef.current
+        if (drag?.pointerId === event.pointerId && drag.position === undefined) { nodeDragRef.current = null }
     }
 
     const nodeClass = (node: NodeLayout) => {
         const classes = ["sd-node"]
         if (node.table.name === focus) { classes.push("is-focus") }
         if (node.table.name === selectedTable) { classes.push("is-selected") }
+        if (node.table.name === tableDrag?.table) { classes.push("is-dragging") }
         if (normalizedQuery !== "") {
             if (matchNames.has(node.table.name)) { classes.push("is-match") } else { classes.push("is-dim") }
         } else if (selectedNeighbours !== undefined && node.table.name !== selectedTable && !selectedNeighbours.has(node.table.name)) {
@@ -518,6 +615,7 @@ export const SchemaDiagramView = ({ data, focusTable, onOpenSchema, onRefresh }:
                     <span class="sd-zoom" aria-live="polite">{Math.round(zoom * 100)}%</span>
                     <button type="button" class="sd-icon" aria-label="Zoom in" title="Zoom in" onClick={() => zoomAround(zoomRef.current * 1.15)}>+</button>
                     <button type="button" class="sd-button secondary sd-fit" onClick={fitView} aria-label="Fit diagram to window">Fit</button>
+                    <button type="button" class="sd-button secondary sd-reset" onClick={resetLayout} disabled={!scopedPositions?.size} title="Restore the automatic table positions in this view">Reset Layout</button>
                 </div>
 
                 {noForeignKeys && <p class="sd-note" role="status">No declared foreign keys. Tables are shown without connections.</p>}
@@ -527,17 +625,19 @@ export const SchemaDiagramView = ({ data, focusTable, onOpenSchema, onRefresh }:
                 <div class="sd-main">
                     <div
                         ref={viewportRef}
-                        class={"sd-viewport" + (panning ? " is-panning" : "")}
+                        class={"sd-viewport" + (panning ? " is-panning" : "") + (tableDrag !== undefined ? " is-dragging-table" : "")}
                         role="region"
                         aria-label="Schema diagram canvas"
                         tabIndex={0}
-                        onPointerDown={startPan}
-                        onPointerMove={movePan}
-                        onPointerUp={endPan}
-                        onPointerCancel={endPan}
+                        onPointerDown={startPointer}
+                        onPointerMove={movePointer}
+                        onPointerUp={endPointer}
+                        onPointerCancel={endPointer}
+                        onPointerLeave={leaveViewport}
+                        onLostPointerCapture={endPointer}
                     >
                         <div class="sd-space" style={{ width: `${layout.width * zoom}px`, height: `${layout.height * zoom}px` }}>
-                            <div class="sd-canvas" style={{ width: `${layout.width}px`, height: `${layout.height}px`, transform: `scale(${zoom})` }}>
+                            <div ref={canvasRef} class="sd-canvas" style={{ width: `${layout.width}px`, height: `${layout.height}px`, transform: `scale(${zoom})` }}>
                                 {layout.edges.length > 0 && <svg class="sd-edges" width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} aria-label="Declared foreign key connections">
                                     <defs>
                                         <marker id="sd-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="sd-arrow-head" d="M0 0 L8 4 L0 8 z" /></marker>
@@ -585,8 +685,14 @@ export const SchemaDiagramView = ({ data, focusTable, onOpenSchema, onRefresh }:
                                         aria-pressed={selectedTable === node.table.name}
                                         aria-label={`Table ${node.table.name}, ${node.table.columns.length} columns, ${incidentCount.get(node.table.name) ?? 0} declared foreign keys`}
                                         title={`${node.table.name} · ${node.table.columns.length} columns${node.table.name === focus ? " · focus" : ""}`}
-                                        onClick={() => selectTable(node.table.name)}
-                                        onDblClick={() => focusTableNow(node.table.name)}
+                                        onClick={(event) => {
+                                            if (event.detail !== 0 && performance.now() < suppressClickUntilRef.current) { return }
+                                            selectTable(node.table.name)
+                                        }}
+                                        onDblClick={() => {
+                                            if (performance.now() < suppressClickUntilRef.current) { return }
+                                            focusTableNow(node.table.name)
+                                        }}
                                     >
                                         <span class="sd-node-head">
                                             <span class="sd-node-name">{node.table.name}</span>
