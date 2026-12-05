@@ -358,6 +358,8 @@
     user-select: none;
 }
 
+/* The component sizes this surface to one viewport plus the scaled graph and places the canvas
+   origin at the half-viewport gutter, so the background can pan past the graph in every direction. */
 .sd-space {
     position: relative;
     min-width: 100%;
@@ -366,8 +368,6 @@
 
 .sd-canvas {
     position: absolute;
-    top: 0;
-    left: 0;
     transform-origin: 0 0;
 }
 

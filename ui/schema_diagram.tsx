@@ -41,9 +41,22 @@ const ZOOM_MAX = 1.6
 const POSITION_PADDING = 8
 const DRAG_THRESHOLD = 5
 const CLICK_SUPPRESS_MS = 320
+const FIT_INSET = 12
 
 const compareNames = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 const clampZoom = (value: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value))
+
+/**
+ * Scroll offset that frames a fitted graph. The scroll space is one viewport plus the scaled graph
+ * and the canvas origin sits half a viewport into it, so a graph wide enough for the original
+ * top-left inset keeps that framing. A smaller graph is centered instead: framing it at the scroll
+ * bound would leave the background with only one pan direction.
+ */
+const fitOffset = (viewportSize: number, graphSize: number) => {
+    const inset = viewportSize / 2 - FIT_INSET
+    return inset > 0 && graphSize > inset ? inset : graphSize / 2
+}
+
 const edgeId = (fk: SchemaDiagramForeignKey) => JSON.stringify([fk.sourceTable, fk.name])
 const mappingText = (mapping: ForeignKeyMapping) => `${mapping.source} → ${mapping.target}`
 
@@ -253,7 +266,7 @@ export const SchemaDiagramView = ({ data, focusTable, positions, onPositionsChan
     } | null>(null)
     const suppressClickUntilRef = useRef(0)
     const zoomRef = useRef(zoom)
-    const pendingLocateRef = useRef<string | null>(null)
+    const [locateRequest, setLocateRequest] = useState<{ table: string }>()
     zoomRef.current = zoom
 
     useEffect(() => {
@@ -341,10 +354,14 @@ export const SchemaDiagramView = ({ data, focusTable, positions, onPositionsChan
         if (!viewport) { return }
         const next = clampZoom(Math.min((viewport.clientWidth - 24) / layout.width, (viewport.clientHeight - 24) / layout.height))
         setZoom(next)
-        viewport.scrollLeft = 0
-        viewport.scrollTop = 0
+        requestAnimationFrame(() => {
+            viewport.scrollLeft = fitOffset(viewport.clientWidth, layout.width * next)
+            viewport.scrollTop = fitOffset(viewport.clientHeight, layout.height * next)
+        })
     }
 
+    /** Zooms around the graph point under the cursor. Scroll offsets are graph coordinates: the
+     * canvas origin is half a viewport into the scroll space, so remove that before scaling. */
     const zoomAround = (next: number, clientX?: number, clientY?: number) => {
         const viewport = viewportRef.current
         const value = clampZoom(next)
@@ -352,36 +369,40 @@ export const SchemaDiagramView = ({ data, focusTable, positions, onPositionsChan
         const rect = viewport.getBoundingClientRect()
         const anchorX = clientX === undefined ? viewport.clientWidth / 2 : clientX - rect.left
         const anchorY = clientY === undefined ? viewport.clientHeight / 2 : clientY - rect.top
-        const contentX = (viewport.scrollLeft + anchorX) / zoomRef.current
-        const contentY = (viewport.scrollTop + anchorY) / zoomRef.current
+        const contentX = (viewport.scrollLeft + anchorX - viewport.clientWidth / 2) / zoomRef.current
+        const contentY = (viewport.scrollTop + anchorY - viewport.clientHeight / 2) / zoomRef.current
         setZoom(value)
         requestAnimationFrame(() => {
-            viewport.scrollLeft = Math.max(0, contentX * value - anchorX)
-            viewport.scrollTop = Math.max(0, contentY * value - anchorY)
+            viewport.scrollLeft = Math.max(0, viewport.clientWidth / 2 + contentX * value - anchorX)
+            viewport.scrollTop = Math.max(0, viewport.clientHeight / 2 + contentY * value - anchorY)
         })
     }
 
     useLayoutEffect(() => {
-        const name = pendingLocateRef.current
-        if (name === null) { return }
-        pendingLocateRef.current = null
-        const node = layout.nodes.find(({ table }) => table.name === name)
+        if (!locateRequest) { return }
+        const node = layout.nodes.find(({ table }) => table.name === locateRequest.table)
         const viewport = viewportRef.current
-        if (!node || !viewport) { return }
-        requestAnimationFrame(() => {
-            viewport.scrollLeft = Math.max(0, (node.x + node.width / 2) * zoomRef.current - viewport.clientWidth / 2)
-            viewport.scrollTop = Math.max(0, (node.y + node.height / 2) * zoomRef.current - viewport.clientHeight / 2)
+        if (!node || !viewport) { setLocateRequest(undefined); return }
+        // At these scroll offsets, the table center aligns with the viewport center.
+        const frame = requestAnimationFrame(() => {
+            viewport.scrollLeft = (node.x + node.width / 2) * zoomRef.current
+            viewport.scrollTop = (node.y + node.height / 2) * zoomRef.current
+            setLocateRequest(undefined)
         })
-    }, [layout, selectedTable, effectiveScope, focus])
+        return () => cancelAnimationFrame(frame)
+    }, [layout, locateRequest])
 
     useLayoutEffect(() => {
         const viewport = viewportRef.current
         if (!viewport || data.tables.length === 0 || nodeDragRef.current?.position !== undefined) { return }
+        // A pending search owns the camera: switching focus to show the located table must not
+        // refit afterwards and move the table away from the viewport center.
+        if (locateRequest) { return }
+        const next = clampZoom(Math.min((viewport.clientWidth - 24) / layout.width, (viewport.clientHeight - 24) / layout.height))
+        setZoom(next)
         const frame = requestAnimationFrame(() => {
-            const next = clampZoom(Math.min((viewport.clientWidth - 24) / layout.width, (viewport.clientHeight - 24) / layout.height))
-            setZoom(next)
-            viewport.scrollLeft = 0
-            viewport.scrollTop = 0
+            viewport.scrollLeft = fitOffset(viewport.clientWidth, layout.width * next)
+            viewport.scrollTop = fitOffset(viewport.clientHeight, layout.height * next)
         })
         return () => cancelAnimationFrame(frame)
     }, [data, effectiveScope, focus])
@@ -414,7 +435,7 @@ export const SchemaDiagramView = ({ data, focusTable, positions, onPositionsChan
     }
     const locate = (name: string) => {
         setSearchOpen(false)
-        pendingLocateRef.current = name
+        setLocateRequest({ table: name })
         if (effectiveScope === "focus" && !visibleNames.has(name)) {
             setLocalFocus(name)
             setScope("focus")
@@ -431,6 +452,8 @@ export const SchemaDiagramView = ({ data, focusTable, positions, onPositionsChan
         })
     }
 
+    /** Converts a pointer position to graph coordinates. The canvas rect already includes the scroll
+     * offset and the gutter, so dragging a node keeps its graph position across pan and zoom. */
     const canvasPoint = (event: PointerEvent) => {
         const rect = canvasRef.current!.getBoundingClientRect()
         return { x: (event.clientX - rect.left) / zoomRef.current, y: (event.clientY - rect.top) / zoomRef.current }
@@ -480,8 +503,8 @@ export const SchemaDiagramView = ({ data, focusTable, positions, onPositionsChan
         }
         const pan = panRef.current
         if (pan?.pointerId !== event.pointerId) { return }
-        viewport.scrollLeft = Math.max(0, pan.left - (event.clientX - pan.x))
-        viewport.scrollTop = Math.max(0, pan.top - (event.clientY - pan.y))
+        viewport.scrollLeft = pan.left - (event.clientX - pan.x)
+        viewport.scrollTop = pan.top - (event.clientY - pan.y)
     }
 
     const endPointer = (event: PointerEvent) => {
@@ -551,6 +574,8 @@ export const SchemaDiagramView = ({ data, focusTable, positions, onPositionsChan
             : `${data.tables.length} tables · ${validEdges.length} declared FK${validEdges.length === 1 ? "" : "s"}`
     const noForeignKeys = data.foreignKeys.length === 0
     const focusHasNoForeignKeys = focus !== undefined && visibleEdges.length === 0
+    const scaledWidth = layout.width * zoom
+    const scaledHeight = layout.height * zoom
 
     return <section class="schema-diagram" aria-label="Schema diagram" data-mode={effectiveScope} data-tables={data.tables.length} data-foreign-keys={data.foreignKeys.length} data-selected-table={selectedTable ?? ""} data-selected-edge={selectedEdge ?? ""} data-testid="schema-diagram">
         <header class="sd-header">
@@ -636,8 +661,10 @@ export const SchemaDiagramView = ({ data, focusTable, positions, onPositionsChan
                         onPointerLeave={leaveViewport}
                         onLostPointerCapture={endPointer}
                     >
-                        <div class="sd-space" style={{ width: `${layout.width * zoom}px`, height: `${layout.height * zoom}px` }}>
-                            <div ref={canvasRef} class="sd-canvas" style={{ width: `${layout.width}px`, height: `${layout.height}px`, transform: `scale(${zoom})` }}>
+                        {/* One viewport plus the scaled graph gives a half-viewport gutter beside the graph, and
+                            the canvas origin sits at the gutter so scroll offsets stay graph coordinates. */}
+                        <div class="sd-space" style={{ width: `calc(100% + ${scaledWidth}px)`, height: `calc(100% + ${scaledHeight}px)` }}>
+                            <div ref={canvasRef} class="sd-canvas" style={{ width: `${layout.width}px`, height: `${layout.height}px`, left: `calc(50% - ${scaledWidth / 2}px)`, top: `calc(50% - ${scaledHeight / 2}px)`, transform: `scale(${zoom})` }}>
                                 {layout.edges.length > 0 && <svg class="sd-edges" width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} aria-label="Declared foreign key connections">
                                     <defs>
                                         <marker id="sd-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="sd-arrow-head" d="M0 0 L8 4 L0 8 z" /></marker>

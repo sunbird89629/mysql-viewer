@@ -421,6 +421,78 @@ const zoomBelow = async (page: Page, limit: number) => {
     return value
 }
 
+/** The rendered graph size after scaling, measured from the canvas rather than the scroll surface. */
+const graphExtent = (page: Page) => page.evaluate(() => {
+    const viewport = document.querySelector<HTMLElement>('.sd-viewport')
+    const canvas = document.querySelector<HTMLElement>('.sd-canvas')
+    if (viewport === null || canvas === null) { throw new Error('The diagram viewport or canvas is missing.') }
+    const rect = canvas.getBoundingClientRect()
+    return {
+        width: rect.width,
+        height: rect.height,
+        viewportWidth: viewport.clientWidth,
+        viewportHeight: viewport.clientHeight,
+    }
+})
+
+/** A table's rendered center relative to the viewport's top-left corner. */
+const screenCenter = (page: Page, name: string) => page.evaluate((name) => {
+    const viewport = document.querySelector<HTMLElement>('.sd-viewport')
+    const node = document.querySelector<HTMLElement>(`.sd-node[data-table="${name}"]`)
+    if (viewport === null || node === null) { throw new Error(`The diagram node ${name} is missing.`) }
+    const viewportRect = viewport.getBoundingClientRect()
+    const nodeRect = node.getBoundingClientRect()
+    return {
+        x: nodeRect.left + nodeRect.width / 2 - viewportRect.left,
+        y: nodeRect.top + nodeRect.height / 2 - viewportRect.top,
+        viewportWidth: viewport.clientWidth,
+        viewportHeight: viewport.clientHeight,
+    }
+}, name)
+
+const expectScreenCenter = async (page: Page, name: string, expected: { x: number, y: number }, tolerance = 2) => {
+    await expect.poll(async () => {
+        const position = await screenCenter(page, name)
+        return Math.hypot(position.x - expected.x, position.y - expected.y) <= tolerance
+    }).toBe(true)
+}
+
+/**
+ * Finds empty viewport space that still leaves room inside the viewport for the pointer drag. The
+ * scan starts at the edge the drag moves away from, so a top-left anchored fitted graph is usable.
+ */
+const blankDragPoint = (page: Page, dx: number, dy: number) => page.evaluate(({ dx, dy }) => {
+    const viewport = document.querySelector<HTMLElement>('.sd-viewport')
+    if (viewport === null) { throw new Error('The diagram viewport is missing.') }
+    const rect = viewport.getBoundingClientRect()
+    const xs: number[] = [], ys: number[] = []
+    for (let x = rect.left + 12; x <= rect.right - 12; x += 8) { xs.push(x) }
+    for (let y = rect.top + 12; y <= rect.bottom - 12; y += 8) { ys.push(y) }
+    if (dx < 0) { xs.reverse() }
+    if (dy < 0) { ys.reverse() }
+    for (const y of ys) {
+        for (const x of xs) {
+            if (x + dx < rect.left + 4 || x + dx > rect.right - 4) { continue }
+            if (y + dy < rect.top + 4 || y + dy > rect.bottom - 4) { continue }
+            const target = document.elementFromPoint(x, y)
+            if (target !== null && viewport.contains(target) && target.closest('.sd-node, .sd-edge, button, input, a') === null) {
+                return { x, y }
+            }
+        }
+    }
+    throw new Error(`No blank viewport point has room for a ${dx}, ${dy} drag.`)
+}, { dx, dy })
+
+/** Pans the empty canvas with real mouse events, as a user drags the background. */
+const dragBackground = async (page: Page, dx: number, dy: number) => {
+    const point = await blankDragPoint(page, dx, dy)
+    await page.mouse.move(point.x, point.y)
+    await page.mouse.down()
+    await page.mouse.move(point.x + dx / 2, point.y + dy / 2, { steps: 4 })
+    await page.mouse.move(point.x + dx, point.y + dy, { steps: 4 })
+    await page.mouse.up()
+}
+
 test('dragging a table header moves only that table and reroutes its declared keys', async ({ page }) => {
     await openDiagram(page)
     await settleLayout(page)
@@ -568,39 +640,87 @@ test('Reset layout restores the current scope and reopening starts from the auto
 test('dragging the background pans the canvas and leaves table positions alone', async ({ page }) => {
     await openDiagram(page)
     await settleLayout(page)
-    const viewport = page.locator('.sd-viewport')
     const zoomIn = page.getByRole('button', { name: 'Zoom in' })
-    for (let attempt = 0; attempt < 6; attempt++) {
-        const scrollable = await viewport.evaluate((element) => element.scrollWidth > element.clientWidth)
-        if (scrollable) { break }
+    let extent = await graphExtent(page)
+    for (let attempt = 0; extent.width <= extent.viewportWidth && attempt < 6; attempt++) {
         await zoomIn.click()
         await settleLayout(page)
+        extent = await graphExtent(page)
     }
-    expect(await viewport.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+    expect(extent.width).toBeGreaterThan(extent.viewportWidth)
 
     const ordersBefore = await graphPosition(page, 'diagram_orders')
-    const scrollBefore = await viewport.evaluate((element) => `${element.scrollLeft},${element.scrollTop}`)
-    const point = await page.evaluate(() => {
-        const element = document.querySelector<HTMLElement>('.sd-viewport')
-        if (element === null) { throw new Error('The diagram viewport is missing.') }
-        const rect = element.getBoundingClientRect()
-        for (let y = rect.bottom - 40; y > rect.top + 30; y -= 20) {
-            for (let x = rect.right - 40; x > rect.left + 30; x -= 20) {
-                const target = document.elementFromPoint(x, y)
-                if (target !== null && element.contains(target) && target.closest('.sd-node, .sd-edge, button, input, a') === null) {
-                    return { x, y }
-                }
-            }
-        }
-        throw new Error('No empty background point was found.')
-    })
-
-    await page.mouse.move(point.x, point.y)
-    await page.mouse.down()
-    await page.mouse.move(point.x - 140, point.y - 40, { steps: 5 })
-    await page.mouse.up()
-
-    await expect.poll(async () => viewport.evaluate((element) => `${element.scrollLeft},${element.scrollTop}`))
-        .not.toBe(scrollBefore)
+    const centerBefore = await screenCenter(page, 'diagram_orders')
+    await dragBackground(page, -100, -40)
+    await expectScreenCenter(page, 'diagram_orders', { x: centerBefore.x - 100, y: centerBefore.y - 40 })
     await expectPosition(page, 'diagram_orders', ordersBefore)
+})
+
+test('dragging the background can center a fitted table and Fit restores the fitted view', async ({ page }) => {
+    await openDiagram(page)
+    await settleLayout(page)
+
+    // Start from the explicit Fit state. The scaled canvas, not the scroll surface, has to fit the
+    // viewport; a later pan may add scrollable space beyond the graph.
+    const fit = page.getByRole('button', { name: 'Fit diagram to window' })
+    await fit.click()
+    await settleLayout(page)
+    const extent = await graphExtent(page)
+    expect(extent.width).toBeLessThanOrEqual(extent.viewportWidth + 1)
+    expect(extent.height).toBeLessThanOrEqual(extent.viewportHeight + 1)
+    expect(Math.max(extent.width / extent.viewportWidth, extent.height / extent.viewportHeight)).toBeGreaterThan(0.8)
+
+    // The isolated table is in the fitted graph's top-left corner, away from the viewport center.
+    const target = 'diagram_audit'
+    const fitted = await screenCenter(page, target)
+    const center = { x: fitted.viewportWidth / 2, y: fitted.viewportHeight / 2 }
+    expect(fitted.x).toBeLessThan(center.x)
+    expect(fitted.y).toBeLessThan(center.y)
+    const fittedGraphPosition = await graphPosition(page, target)
+
+    await dragBackground(page, center.x - fitted.x, center.y - fitted.y)
+    await expectScreenCenter(page, target, center)
+    await expectPosition(page, target, fittedGraphPosition)
+
+    await dragBackground(page, -60, -45)
+    await expectScreenCenter(page, target, { x: center.x - 60, y: center.y - 45 })
+    await expectPosition(page, target, fittedGraphPosition)
+
+    // Fit resets both the zoom and any background pan introduced by dragging.
+    await fit.click()
+    await settleLayout(page)
+    await expectScreenCenter(page, target, fitted)
+    await expectPosition(page, target, fittedGraphPosition)
+})
+
+test('search centers a fitted table that starts near the viewport edge', async ({ page }) => {
+    await openDiagram(page)
+    await settleLayout(page)
+    await page.getByRole('button', { name: 'Fit diagram to window' }).click()
+    await settleLayout(page)
+
+    const target = 'diagram_audit'
+    const fitted = await screenCenter(page, target)
+    const center = { x: fitted.viewportWidth / 2, y: fitted.viewportHeight / 2 }
+    expect(Math.hypot(fitted.x - center.x, fitted.y - center.y)).toBeGreaterThan(40)
+
+    const search = page.getByRole('searchbox', { name: 'Search tables or columns' })
+    await search.fill(target)
+    await expect(status(page)).toHaveText('1 table match')
+    await search.press('Enter')
+    await expect(inspector(page).getByRole('heading', { name: target })).toBeVisible()
+
+    await expectScreenCenter(page, target, center)
+
+    // The toolbar zoom uses the viewport center as its anchor after a pan.
+    const zoom = page.locator('.sd-zoom')
+    const previousZoom = await zoom.textContent()
+    await page.getByRole('button', { name: 'Zoom in' }).click()
+    await expect(zoom).not.toHaveText(previousZoom!)
+    await expectScreenCenter(page, target, center)
+
+    await dragBackground(page, -50, -50)
+    await expectScreenCenter(page, target, { x: center.x - 50, y: center.y - 50 })
+    await search.press('Enter')
+    await expectScreenCenter(page, target, center)
 })
